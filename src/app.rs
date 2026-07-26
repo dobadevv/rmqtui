@@ -311,22 +311,27 @@ impl App {
         self.row_count(self.view)
     }
 
-    fn current_table_mut(&mut self) -> &mut TableState {
+    fn current_table_mut(&mut self) -> Option<&mut TableState> {
         match self.view {
-            View::Queues => &mut self.queues_table,
-            View::Exchanges => &mut self.exchanges_table,
-            View::Bindings => &mut self.bindings_table,
+            View::Queues => Some(&mut self.queues_table),
+            View::Exchanges => Some(&mut self.exchanges_table),
+            View::Bindings => Some(&mut self.bindings_table),
+            View::Detail => None,
         }
     }
 
     fn select_next(&mut self) {
         let len = self.current_len();
-        select_next_in(self.current_table_mut(), len);
+        if let Some(state) = self.current_table_mut() {
+            select_next_in(state, len);
+        }
     }
 
     fn select_previous(&mut self) {
         let len = self.current_len();
-        select_previous_in(self.current_table_mut(), len);
+        if let Some(state) = self.current_table_mut() {
+            select_previous_in(state, len);
+        }
     }
 
     /// Keep `view`'s selection in range after a reload or filter change.
@@ -336,6 +341,7 @@ impl App {
             View::Queues => &mut self.queues_table,
             View::Exchanges => &mut self.exchanges_table,
             View::Bindings => &mut self.bindings_table,
+            View::Detail => return,
         };
         clamp_in(state, len);
     }
@@ -347,12 +353,14 @@ impl App {
                 View::Queues => self.filtered_queues().len(),
                 View::Exchanges => self.filtered_exchanges().len(),
                 View::Bindings => self.filtered_bindings().len(),
+                View::Detail => 0,
             }
         } else {
             match view {
                 View::Queues => self.queues.len(),
                 View::Exchanges => self.exchanges.len(),
                 View::Bindings => self.bindings.len(),
+                View::Detail => 0,
             }
         }
     }

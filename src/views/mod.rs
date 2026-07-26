@@ -5,6 +5,7 @@ pub enum View {
     Queues,
     Exchanges,
     Bindings,
+    Detail,
 }
 
 impl View {
@@ -14,15 +15,18 @@ impl View {
             View::Queues => "Queues",
             View::Exchanges => "Exchanges",
             View::Bindings => "Bindings",
+            View::Detail => "Detail",
         }
     }
 
-    /// The next browse view, for `Tab` cycling.
+    /// The next browse view, for `Tab` cycling. Detail is not part of the
+    /// cycle, but maps back to Queues if reached directly.
     pub fn next(&self) -> View {
         match self {
             View::Queues => View::Exchanges,
             View::Exchanges => View::Bindings,
             View::Bindings => View::Queues,
+            View::Detail => View::Queues,
         }
     }
 }
@@ -36,6 +40,11 @@ mod tests {
         assert_eq!(View::Queues.title(), "Queues");
         assert_eq!(View::Exchanges.title(), "Exchanges");
         assert_eq!(View::Bindings.title(), "Bindings");
+    }
+
+    #[test]
+    fn detail_view_has_a_title() {
+        assert_eq!(View::Detail.title(), "Detail");
     }
 
     #[test]

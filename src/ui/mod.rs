@@ -41,6 +41,7 @@ fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
         View::Queues => queues::draw(frame, app, area),
         View::Exchanges => exchanges::draw(frame, app, area),
         View::Bindings => bindings::draw(frame, app, area),
+        View::Detail => {}
     }
 }
 
