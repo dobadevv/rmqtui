@@ -42,3 +42,23 @@ pub fn draw_form(frame: &mut Frame, app: &App, area: Rect) {
     let block = Block::default().borders(Borders::ALL).title(title);
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
+
+pub fn draw_confirm(frame: &mut Frame, app: &App, area: Rect) {
+    let mut lines: Vec<Line> = Vec::new();
+    if let Some(confirmation) = app.confirmation() {
+        lines.push(Line::from(Span::styled(
+            confirmation.prompt(),
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(""));
+        lines.push(Line::from(format!("> {}", confirmation.typed())));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Enter confirm · Esc cancel",
+        Style::default().fg(Color::DarkGray),
+    )));
+
+    let block = Block::default().borders(Borders::ALL).title("Confirm");
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}

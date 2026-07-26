@@ -30,6 +30,61 @@ pub enum DetailTarget {
     Binding(Binding),
 }
 
+#[derive(Debug, Clone)]
+pub enum PendingAction {
+    DeleteQueue(String),
+    DeleteExchange(String),
+    PurgeQueue(String),
+}
+
+impl PendingAction {
+    fn target_name(&self) -> &str {
+        match self {
+            PendingAction::DeleteQueue(name)
+            | PendingAction::DeleteExchange(name)
+            | PendingAction::PurgeQueue(name) => name,
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            PendingAction::DeleteQueue(name) => format!("Delete queue \"{name}\""),
+            PendingAction::DeleteExchange(name) => format!("Delete exchange \"{name}\""),
+            PendingAction::PurgeQueue(name) => format!("Purge queue \"{name}\""),
+        }
+    }
+}
+
+pub struct Confirmation {
+    action: PendingAction,
+    input: Input,
+}
+
+impl Confirmation {
+    fn new(action: PendingAction) -> Self {
+        Self {
+            action,
+            input: Input::new(),
+        }
+    }
+
+    pub fn prompt(&self) -> String {
+        format!("{}? Type the name to confirm:", self.action.describe())
+    }
+
+    pub fn typed(&self) -> &str {
+        self.input.value()
+    }
+
+    fn is_confirmed(&self) -> bool {
+        self.input.value() == self.action.target_name()
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) {
+        self.input.handle_key(key);
+    }
+}
+
 /// All UI state, owned on the main task. Background tasks never touch this — they
 /// send `Action`s back over `action_tx` (D1: message-passing, no shared state).
 pub struct App {
@@ -48,6 +103,7 @@ pub struct App {
     detail: Option<DetailTarget>,
     detail_scroll: u16,
     form: Option<Form>,
+    confirmation: Option<Confirmation>,
     mgmt: MgmtClient,
     broker: Option<Arc<Broker>>,
     action_tx: mpsc::Sender<Action>,
@@ -71,6 +127,7 @@ impl App {
             detail: None,
             detail_scroll: 0,
             form: None,
+            confirmation: None,
             mgmt,
             broker: None,
             action_tx,
@@ -172,6 +229,10 @@ impl App {
         self.form.as_ref()
     }
 
+    pub fn confirmation(&self) -> Option<&Confirmation> {
+        self.confirmation.as_ref()
+    }
+
     // --- synchronous event handlers (never .await) ---
 
     /// Pure, synchronous key handling. Network work is triggered via `request_*`
@@ -195,6 +256,11 @@ impl App {
             return;
         }
 
+        if self.view == View::Confirm {
+            self.handle_confirm_key(key);
+            return;
+        }
+
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Esc => self.handle_escape(),
@@ -202,6 +268,8 @@ impl App {
             KeyCode::Char('r') => self.request_refresh(),
             KeyCode::Char('n') => self.open_new_for_current_view(),
             KeyCode::Char('b') => self.open_new_binding(),
+            KeyCode::Char('d') => self.confirm_delete_selected(),
+            KeyCode::Char('p') => self.confirm_purge_selected(),
             KeyCode::Char('/') => self.filtering = true,
             KeyCode::Char('1') => self.switch_to(View::Queues),
             KeyCode::Char('2') => self.switch_to(View::Exchanges),
@@ -380,6 +448,66 @@ impl App {
                 Ok(()) => Action::Success(format!("bound {} → {}", spec.source, spec.destination)),
                 Err(error) => {
                     log::line(&format!("bind failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
+    fn request_delete_queue(&self, name: String) {
+        let Some(broker) = self.broker.clone() else {
+            let _ = self
+                .action_tx
+                .try_send(Action::Error("not connected to the AMQP broker".into()));
+            return;
+        };
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match broker.delete_queue(&name).await {
+                Ok(()) => Action::Success(format!("deleted queue \"{name}\"")),
+                Err(error) => {
+                    log::line(&format!("delete_queue failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
+    fn request_delete_exchange(&self, name: String) {
+        let Some(broker) = self.broker.clone() else {
+            let _ = self
+                .action_tx
+                .try_send(Action::Error("not connected to the AMQP broker".into()));
+            return;
+        };
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match broker.delete_exchange(&name).await {
+                Ok(()) => Action::Success(format!("deleted exchange \"{name}\"")),
+                Err(error) => {
+                    log::line(&format!("delete_exchange failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
+    fn request_purge_queue(&self, name: String) {
+        let Some(broker) = self.broker.clone() else {
+            let _ = self
+                .action_tx
+                .try_send(Action::Error("not connected to the AMQP broker".into()));
+            return;
+        };
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match broker.purge_queue(&name).await {
+                Ok(count) => Action::Success(format!("purged {count} messages from \"{name}\"")),
+                Err(error) => {
+                    log::line(&format!("purge_queue failed: {error}"));
                     Action::Error(error.to_string())
                 }
             };
@@ -592,6 +720,82 @@ impl App {
             destination,
             routing_key,
         })
+    }
+
+    fn confirm_delete_selected(&mut self) {
+        let action = match self.view {
+            View::Queues => self.selected_queue_name().map(PendingAction::DeleteQueue),
+            View::Exchanges => self
+                .selected_exchange_name()
+                .map(PendingAction::DeleteExchange),
+            _ => None,
+        };
+        if let Some(action) = action {
+            self.confirmation = Some(Confirmation::new(action));
+            self.view = View::Confirm;
+        }
+    }
+
+    fn confirm_purge_selected(&mut self) {
+        if self.view != View::Queues {
+            return;
+        }
+        if let Some(name) = self.selected_queue_name() {
+            self.confirmation = Some(Confirmation::new(PendingAction::PurgeQueue(name)));
+            self.view = View::Confirm;
+        }
+    }
+
+    fn selected_queue_name(&self) -> Option<String> {
+        self.queues_table
+            .selected()
+            .and_then(|index| self.filtered_queues().get(index).copied())
+            .map(|queue| queue.name.clone())
+    }
+
+    fn selected_exchange_name(&self) -> Option<String> {
+        self.exchanges_table
+            .selected()
+            .and_then(|index| self.filtered_exchanges().get(index).copied())
+            .map(|exchange| exchange.name.clone())
+    }
+
+    fn handle_confirm_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => self.close_confirm(),
+            KeyCode::Enter => self.submit_confirmation(),
+            _ => {
+                if let Some(confirmation) = self.confirmation.as_mut() {
+                    confirmation.handle_key(key);
+                }
+            }
+        }
+    }
+
+    fn submit_confirmation(&mut self) {
+        let action = match self.confirmation.as_ref() {
+            Some(confirmation) if confirmation.is_confirmed() => confirmation.action.clone(),
+            Some(_) => {
+                self.status_message = Some("typed name does not match".into());
+                return;
+            }
+            None => return,
+        };
+        match action {
+            PendingAction::DeleteQueue(name) => self.request_delete_queue(name),
+            PendingAction::DeleteExchange(name) => self.request_delete_exchange(name),
+            PendingAction::PurgeQueue(name) => self.request_purge_queue(name),
+        }
+        self.close_confirm();
+    }
+
+    fn close_confirm(&mut self) {
+        let view = match self.confirmation.as_ref().map(|confirmation| &confirmation.action) {
+            Some(PendingAction::DeleteExchange(_)) => View::Exchanges,
+            _ => View::Queues,
+        };
+        self.confirmation = None;
+        self.view = view;
     }
 
     /// Esc outside filter mode clears an applied filter before quitting.
@@ -860,6 +1064,77 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('n')));
         assert_eq!(app.view(), View::NewQueue);
         assert_eq!(app.form().map(|f| f.fields().len()), Some(2));
+    }
+
+    #[test]
+    fn d_on_a_selected_queue_opens_the_confirm_view() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+        assert_eq!(app.view(), View::Confirm);
+        assert!(app.confirmation().unwrap().prompt().contains("orders"));
+    }
+
+    #[test]
+    fn confirm_requires_the_exact_typed_name() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+        for c in "wrong".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::Confirm, "must not act on a mismatch");
+        assert_eq!(app.status_message(), Some("typed name does not match"));
+    }
+
+    #[test]
+    fn confirm_with_the_matching_name_closes_the_view() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+        for c in "orders".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::Queues);
+        assert!(app.confirmation().is_none());
+    }
+
+    #[test]
+    fn esc_cancels_the_confirmation() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.view(), View::Queues);
+        assert!(app.confirmation().is_none());
+    }
+
+    #[test]
+    fn p_on_a_selected_queue_opens_a_purge_confirmation() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('p')));
+        assert_eq!(app.view(), View::Confirm);
+        assert!(
+            app.confirmation()
+                .unwrap()
+                .prompt()
+                .to_lowercase()
+                .contains("purge")
+        );
+    }
+
+    #[test]
+    fn d_on_a_selected_exchange_confirms_and_returns_to_exchanges() {
+        let mut app = test_app();
+        app.handle_action(Action::ExchangesLoaded(vec![exchange("events")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+        assert_eq!(app.view(), View::Confirm);
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.view(), View::Exchanges);
     }
 
     #[test]

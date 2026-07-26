@@ -45,9 +45,7 @@ fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
         View::Bindings => bindings::draw(frame, app, area),
         View::Detail => detail::draw(frame, app, area),
         View::NewQueue | View::NewExchange | View::NewBinding => forms::draw_form(frame, app, area),
-        View::Confirm => {
-            frame.render_widget(Paragraph::new(""), area);
-        }
+        View::Confirm => forms::draw_confirm(frame, app, area),
     }
 }
 
