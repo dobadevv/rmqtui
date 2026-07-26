@@ -279,6 +279,16 @@ impl App {
             return;
         }
 
+        if key.code == KeyCode::Char('?') {
+            self.switch_to(View::Help);
+            return;
+        }
+
+        if self.view == View::Help {
+            self.handle_help_key(key);
+            return;
+        }
+
         if self.view == View::Detail {
             self.handle_detail_key(key);
             return;
@@ -321,6 +331,14 @@ impl App {
             KeyCode::Tab => self.switch_to(self.view.next()),
             KeyCode::Char('j') | KeyCode::Down => self.select_next(),
             KeyCode::Char('k') | KeyCode::Up => self.select_previous(),
+            _ => {}
+        }
+    }
+
+    fn handle_help_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Esc => self.switch_to(View::Queues),
             _ => {}
         }
     }
@@ -678,7 +696,8 @@ impl App {
             | View::Confirm
             | View::Publish
             | View::Peek
-            | View::Tail => None,
+            | View::Tail
+            | View::Help => None,
         };
 
         if let Some(target) = target {
@@ -1056,7 +1075,8 @@ impl App {
             | View::NewExchange
             | View::NewBinding
             | View::Confirm
-            | View::Publish => None,
+            | View::Publish
+            | View::Help => None,
         }
     }
 
@@ -1087,7 +1107,8 @@ impl App {
             | View::NewExchange
             | View::NewBinding
             | View::Confirm
-            | View::Publish => return,
+            | View::Publish
+            | View::Help => return,
         };
         clamp_in(state, len);
     }
@@ -1105,7 +1126,8 @@ impl App {
                 | View::NewExchange
                 | View::NewBinding
                 | View::Confirm
-                | View::Publish => 0,
+                | View::Publish
+                | View::Help => 0,
             }
         } else {
             match view {
@@ -1118,7 +1140,8 @@ impl App {
                 | View::NewExchange
                 | View::NewBinding
                 | View::Confirm
-                | View::Publish => 0,
+                | View::Publish
+                | View::Help => 0,
             }
         }
     }
@@ -1266,6 +1289,46 @@ mod tests {
     fn q_quits() {
         let mut app = test_app();
         app.handle_key(KeyEvent::from(KeyCode::Char('q')));
+        assert!(app.should_quit());
+    }
+
+    #[test]
+    fn question_mark_opens_help_from_queues() {
+        let mut app = test_app();
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('?')));
+
+        assert_eq!(app.view(), View::Help);
+    }
+
+    #[test]
+    fn question_mark_opens_help_from_tail_without_clearing_messages() {
+        let mut app = test_app();
+        app.handle_action(Action::Delivery(message("one")));
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('?')));
+
+        assert_eq!(app.view(), View::Help);
+        assert_eq!(app.messages().len(), 1);
+    }
+
+    #[test]
+    fn esc_leaves_help_for_queues() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('?')));
+
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+
+        assert_eq!(app.view(), View::Queues);
+    }
+
+    #[test]
+    fn q_quits_from_help() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('?')));
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('q')));
+
         assert!(app.should_quit());
     }
 

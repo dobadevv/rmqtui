@@ -50,6 +50,7 @@ fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         View::Confirm => forms::draw_confirm(frame, app, area),
         View::Peek | View::Tail => messages::draw(frame, app, area),
+        View::Help => {}
     }
 }
 

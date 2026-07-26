@@ -13,6 +13,7 @@ pub enum View {
     Publish,
     Peek,
     Tail,
+    Help,
 }
 
 impl View {
@@ -30,6 +31,7 @@ impl View {
             View::Publish => "Publish",
             View::Peek => "Peek",
             View::Tail => "Tail",
+            View::Help => "Help",
         }
     }
 
@@ -47,7 +49,8 @@ impl View {
             | View::Confirm
             | View::Publish
             | View::Peek
-            | View::Tail => View::Queues,
+            | View::Tail
+            | View::Help => View::Queues,
         }
     }
 }
@@ -85,6 +88,16 @@ mod tests {
     fn message_views_have_titles() {
         assert_eq!(View::Peek.title(), "Peek");
         assert_eq!(View::Tail.title(), "Tail");
+    }
+
+    #[test]
+    fn help_view_has_a_title() {
+        assert_eq!(View::Help.title(), "Help");
+    }
+
+    #[test]
+    fn tab_cycle_skips_help_view() {
+        assert_eq!(View::Help.next(), View::Queues);
     }
 
     #[test]
