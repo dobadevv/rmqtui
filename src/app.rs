@@ -1,9 +1,11 @@
 use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::widgets::TableState;
 use tokio::sync::mpsc;
 
 use crate::action::Action;
 use crate::log;
 use crate::rabbit::mgmt::MgmtClient;
+use crate::rabbit::types::Queue;
 use crate::views::View;
 
 /// Connection state shown in the status bar. `Connecting` is the startup state
@@ -22,6 +24,8 @@ pub struct App {
     connection: ConnectionStatus,
     status_message: Option<String>,
     should_quit: bool,
+    queues: Vec<Queue>,
+    queues_table: TableState,
     mgmt: MgmtClient,
     action_tx: mpsc::Sender<Action>,
 }
@@ -33,6 +37,8 @@ impl App {
             connection: ConnectionStatus::Connecting,
             status_message: None,
             should_quit: false,
+            queues: Vec::new(),
+            queues_table: TableState::default(),
             mgmt,
             action_tx,
         }
@@ -56,6 +62,20 @@ impl App {
         self.should_quit
     }
 
+    pub fn queues(&self) -> &[Queue] {
+        &self.queues
+    }
+
+    pub fn selected_queue_index(&self) -> Option<usize> {
+        self.queues_table.selected()
+    }
+
+    /// Mutable selection/offset state for `render_stateful_widget`. Only the UI
+    /// calls this, at draw time.
+    pub fn queues_table_state(&mut self) -> &mut TableState {
+        &mut self.queues_table
+    }
+
     // --- synchronous event handlers (never .await) ---
 
     /// Pure, synchronous key handling. Network work is triggered via `request_*`
@@ -64,6 +84,8 @@ impl App {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('r') => self.request_refresh(),
+            KeyCode::Char('j') | KeyCode::Down => self.select_next_queue(),
+            KeyCode::Char('k') | KeyCode::Up => self.select_previous_queue(),
             _ => {}
         }
     }
@@ -74,8 +96,9 @@ impl App {
             Action::Quit => self.should_quit = true,
             Action::Refresh => self.request_refresh(),
             Action::SwitchView(view) => self.view = view,
-            Action::QueuesLoaded(_queues) => {
-                // Phase C stores these into a TableState-backed list.
+            Action::QueuesLoaded(queues) => {
+                self.queues = queues;
+                self.clamp_queue_selection();
             }
             Action::Connected { version } => {
                 self.connection = ConnectionStatus::Connected(version);
@@ -94,6 +117,7 @@ impl App {
     /// Phase C also reloads the queues table here.
     pub fn request_refresh(&self) {
         self.request_overview();
+        self.request_queues();
     }
 
     /// Fetch the broker overview off the UI task and report the outcome as one
@@ -115,11 +139,64 @@ impl App {
             let _ = action_tx.send(action).await;
         });
     }
+
+    /// Reload the queues table off the UI task and report the outcome as one
+    /// `Action`. Clones `mgmt` + `action_tx` before spawning (D8).
+    pub fn request_queues(&self) {
+        let mgmt = self.mgmt.clone();
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match mgmt.list_queues().await {
+                Ok(queues) => Action::QueuesLoaded(queues),
+                Err(error) => {
+                    log::line(&format!("list_queues failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
+    fn select_next_queue(&mut self) {
+        if self.queues.is_empty() {
+            return;
+        }
+        let last = self.queues.len() - 1;
+        let next = match self.queues_table.selected() {
+            Some(index) => (index + 1).min(last),
+            None => 0,
+        };
+        self.queues_table.select(Some(next));
+    }
+
+    fn select_previous_queue(&mut self) {
+        if self.queues.is_empty() {
+            return;
+        }
+        let previous = match self.queues_table.selected() {
+            Some(index) => index.saturating_sub(1),
+            None => 0,
+        };
+        self.queues_table.select(Some(previous));
+    }
+
+    /// Keep the selection in range after a reload: clear it when empty, otherwise
+    /// pin it to the last row if the table shrank past it.
+    fn clamp_queue_selection(&mut self) {
+        if self.queues.is_empty() {
+            self.queues_table.select(None);
+        } else {
+            let last = self.queues.len() - 1;
+            let selected = self.queues_table.selected().unwrap_or(0).min(last);
+            self.queues_table.select(Some(selected));
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rabbit::types::Queue;
     use crossterm::event::{KeyCode, KeyEvent};
     use tokio::sync::mpsc;
 
@@ -127,6 +204,17 @@ mod tests {
         let mgmt = MgmtClient::new("http://localhost:15672", "/", "guest", "guest");
         let (tx, _rx) = mpsc::channel(16);
         App::new(mgmt, tx)
+    }
+
+    fn queue(name: &str) -> Queue {
+        Queue {
+            name: name.into(),
+            vhost: "/".into(),
+            messages_ready: 0,
+            messages_unacknowledged: 0,
+            consumers: 0,
+            state: "running".into(),
+        }
     }
 
     #[test]
@@ -178,5 +266,57 @@ mod tests {
         let mut app = test_app();
         app.handle_action(Action::Error("boom".into()));
         assert_eq!(app.status_message(), Some("boom"));
+    }
+
+    #[test]
+    fn queues_loaded_stores_rows_and_selects_the_first() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("a"), queue("b")]));
+        assert_eq!(app.queues().len(), 2);
+        assert_eq!(app.selected_queue_index(), Some(0));
+    }
+
+    #[test]
+    fn j_and_down_move_the_selection_down_and_clamp_at_the_end() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("a"), queue("b")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        assert_eq!(app.selected_queue_index(), Some(1));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(app.selected_queue_index(), Some(1));
+    }
+
+    #[test]
+    fn k_and_up_move_the_selection_up_and_clamp_at_the_top() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("a"), queue("b")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+        assert_eq!(app.selected_queue_index(), Some(0));
+        app.handle_key(KeyEvent::from(KeyCode::Up));
+        assert_eq!(app.selected_queue_index(), Some(0));
+    }
+
+    #[test]
+    fn reloading_with_fewer_queues_clamps_the_selection() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![
+            queue("a"),
+            queue("b"),
+            queue("c"),
+        ]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        app.handle_action(Action::QueuesLoaded(vec![queue("a")]));
+        assert_eq!(app.selected_queue_index(), Some(0));
+    }
+
+    #[test]
+    fn navigation_on_an_empty_table_is_a_noop() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        assert_eq!(app.selected_queue_index(), None);
+        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+        assert_eq!(app.selected_queue_index(), None);
     }
 }
