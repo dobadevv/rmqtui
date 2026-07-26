@@ -3,6 +3,7 @@ mod app;
 mod cli;
 mod log;
 mod rabbit;
+mod ui;
 mod views;
 
 use anyhow::Result;
