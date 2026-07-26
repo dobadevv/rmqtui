@@ -225,13 +225,14 @@ mod tests {
     }
 
     fn rendered_text(app: &App) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut terminal =
+            Terminal::new(TestBackend::new(80, 24)).expect("test terminal should initialize");
         terminal
             .draw(|frame| {
                 let area = frame.area();
                 super::draw(frame, app, area);
             })
-            .unwrap();
+            .expect("ui test draw should succeed");
         terminal
             .backend()
             .buffer()

@@ -161,12 +161,12 @@ mod tests {
     #[test]
     fn peek_view_renders_list_and_body() {
         let backend = TestBackend::new(80, 20);
-        let mut terminal = Terminal::new(backend).unwrap();
+        let mut terminal = Terminal::new(backend).expect("test terminal should initialize");
         let mut app = app_with_message();
 
         terminal
             .draw(|frame| crate::ui::draw(frame, &mut app))
-            .unwrap();
+            .expect("ui test draw should succeed");
 
         let buffer = terminal.backend().buffer();
         let rendered = format!("{buffer:?}");
