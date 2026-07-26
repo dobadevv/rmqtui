@@ -1342,7 +1342,10 @@ mod tests {
 
         assert_eq!(app.view(), View::Tail);
         assert_eq!(app.messages().len(), 500);
-        assert_eq!(app.messages().front().unwrap().body_utf8_lossy(), "message 1");
+        assert_eq!(
+            app.messages().front().unwrap().body_utf8_lossy(),
+            "message 1"
+        );
         assert_eq!(
             app.messages().back().unwrap().body_utf8_lossy(),
             "message 500"

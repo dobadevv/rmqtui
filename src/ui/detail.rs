@@ -247,15 +247,24 @@ mod tests {
         let text = rendered_text(&app);
         assert!(text.contains("orders"), "missing queue name: {text}");
         assert!(text.contains("Durable"), "missing Durable label: {text}");
-        assert!(text.contains("Arguments"), "missing Arguments section: {text}");
-        assert!(text.contains("x-message-ttl"), "missing argument key: {text}");
+        assert!(
+            text.contains("Arguments"),
+            "missing Arguments section: {text}"
+        );
+        assert!(
+            text.contains("x-message-ttl"),
+            "missing argument key: {text}"
+        );
     }
 
     #[test]
     fn renders_the_queues_bindings() {
         let app = app_showing_queue_detail();
         let text = rendered_text(&app);
-        assert!(text.contains("Bindings"), "missing Bindings section: {text}");
+        assert!(
+            text.contains("Bindings"),
+            "missing Bindings section: {text}"
+        );
         assert!(text.contains("events"), "missing binding source: {text}");
         assert!(text.contains("order.*"), "missing routing key: {text}");
     }

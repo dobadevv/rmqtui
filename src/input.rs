@@ -131,7 +131,9 @@ impl Form {
     }
 
     pub fn value(&self, index: usize) -> &str {
-        self.fields.get(index).map_or("", |field| field.input.value())
+        self.fields
+            .get(index)
+            .map_or("", |field| field.input.value())
     }
 }
 

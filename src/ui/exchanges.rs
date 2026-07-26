@@ -120,6 +120,9 @@ mod tests {
     fn renders_the_empty_name_as_default() {
         let mut app = app_with_exchanges(vec![exchange("", "direct")]);
         let text = rendered_text(&mut app);
-        assert!(text.contains("(default)"), "empty name not labelled: {text}");
+        assert!(
+            text.contains("(default)"),
+            "empty name not labelled: {text}"
+        );
     }
 }

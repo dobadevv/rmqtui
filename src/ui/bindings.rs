@@ -112,6 +112,9 @@ mod tests {
     fn renders_the_default_exchange_source() {
         let mut app = app_with_bindings(vec![binding("", "orders", "orders")]);
         let text = rendered_text(&mut app);
-        assert!(text.contains("(default)"), "empty source not labelled: {text}");
+        assert!(
+            text.contains("(default)"),
+            "empty source not labelled: {text}"
+        );
     }
 }

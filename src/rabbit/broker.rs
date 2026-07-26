@@ -396,7 +396,10 @@ mod tests {
         }
 
         stop_tx.send(true).expect("stop signal failed");
-        consumer.await.expect("consumer panicked").expect("consume failed");
+        consumer
+            .await
+            .expect("consumer panicked")
+            .expect("consume failed");
 
         let remaining = broker.peek(&queue, 1).await.expect("peek failed");
         assert!(remaining.is_empty(), "tail must ack consumed messages");
