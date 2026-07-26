@@ -9,7 +9,7 @@ use crate::input::{Form, Input};
 use crate::log;
 use crate::rabbit::broker::Broker;
 use crate::rabbit::mgmt::MgmtClient;
-use crate::rabbit::types::{Binding, Exchange, Queue, QueueSpec};
+use crate::rabbit::types::{Binding, Exchange, ExchangeSpec, Queue, QueueSpec};
 use crate::views::View;
 
 /// Connection state shown in the status bar. `Connecting` is the startup state
@@ -346,6 +346,26 @@ impl App {
         });
     }
 
+    fn request_declare_exchange(&self, spec: ExchangeSpec) {
+        let Some(broker) = self.broker.clone() else {
+            let _ = self
+                .action_tx
+                .try_send(Action::Error("not connected to the AMQP broker".into()));
+            return;
+        };
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match broker.declare_exchange(&spec).await {
+                Ok(()) => Action::Success(format!("created exchange \"{}\"", spec.name)),
+                Err(error) => {
+                    log::line(&format!("declare_exchange failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
     fn switch_to(&mut self, view: View) {
         self.filter.clear();
         self.filtering = false;
@@ -414,9 +434,20 @@ impl App {
     }
 
     fn open_new_for_current_view(&mut self) {
-        if self.view == View::Queues {
-            self.form = Some(Form::new(&[("name", ""), ("durable (true/false)", "true")]));
-            self.view = View::NewQueue;
+        match self.view {
+            View::Queues => {
+                self.form = Some(Form::new(&[("name", ""), ("durable (true/false)", "true")]));
+                self.view = View::NewQueue;
+            }
+            View::Exchanges => {
+                self.form = Some(Form::new(&[
+                    ("name", ""),
+                    ("type (direct/fanout/topic/headers)", "topic"),
+                    ("durable (true/false)", "true"),
+                ]));
+                self.view = View::NewExchange;
+            }
+            _ => {}
         }
     }
 
@@ -450,6 +481,12 @@ impl App {
                 };
                 self.request_declare_queue(spec);
             }
+            View::NewExchange => {
+                let Some(spec) = self.build_exchange_spec() else {
+                    return;
+                };
+                self.request_declare_exchange(spec);
+            }
             _ => return,
         }
         self.close_form();
@@ -475,6 +512,30 @@ impl App {
             return None;
         }
         Some(QueueSpec { name, durable })
+    }
+
+    fn build_exchange_spec(&mut self) -> Option<ExchangeSpec> {
+        let (name, kind, durable) = {
+            let form = self.form.as_ref()?;
+            (
+                form.value(0).trim().to_string(),
+                form.value(1).trim().to_string(),
+                parse_bool(form.value(2)),
+            )
+        };
+        if name.is_empty() {
+            self.status_message = Some("exchange name is required".into());
+            return None;
+        }
+        if kind.is_empty() {
+            self.status_message = Some("exchange type is required".into());
+            return None;
+        }
+        Some(ExchangeSpec {
+            name,
+            kind,
+            durable,
+        })
     }
 
     /// Esc outside filter mode clears an applied filter before quitting.
@@ -802,6 +863,35 @@ mod tests {
         ]));
         assert_eq!(app.filtered_exchanges().len(), 2);
         assert_eq!(app.exchanges_table_state().selected(), Some(0));
+    }
+
+    #[test]
+    fn n_on_exchanges_opens_the_new_exchange_form() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        assert_eq!(app.view(), View::NewExchange);
+        assert_eq!(app.form().map(|f| f.fields().len()), Some(3));
+        assert_eq!(app.form().map(|f| f.value(1)), Some("topic"));
+    }
+
+    #[test]
+    fn cancelling_the_exchange_form_returns_to_exchanges() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.view(), View::Exchanges);
+    }
+
+    #[test]
+    fn submitting_an_empty_exchange_name_keeps_the_form_open() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::NewExchange);
+        assert_eq!(app.status_message(), Some("exchange name is required"));
     }
 
     #[test]
