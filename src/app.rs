@@ -3,6 +3,7 @@ use ratatui::widgets::TableState;
 use tokio::sync::mpsc;
 
 use crate::action::Action;
+use crate::input::Input;
 use crate::log;
 use crate::rabbit::mgmt::MgmtClient;
 use crate::rabbit::types::{Binding, Exchange, Queue};
@@ -30,6 +31,8 @@ pub struct App {
     exchanges_table: TableState,
     bindings: Vec<Binding>,
     bindings_table: TableState,
+    filter: Input,
+    filtering: bool,
     mgmt: MgmtClient,
     action_tx: mpsc::Sender<Action>,
 }
@@ -47,6 +50,8 @@ impl App {
             exchanges_table: TableState::default(),
             bindings: Vec::new(),
             bindings_table: TableState::default(),
+            filter: Input::new(),
+            filtering: false,
             mgmt,
             action_tx,
         }
@@ -74,6 +79,13 @@ impl App {
         &self.queues
     }
 
+    pub fn filtered_queues(&self) -> Vec<&Queue> {
+        self.queues
+            .iter()
+            .filter(|queue| self.matches(&queue.name))
+            .collect()
+    }
+
     pub fn exchanges(&self) -> &[Exchange] {
         &self.exchanges
     }
@@ -83,11 +95,21 @@ impl App {
     }
 
     pub fn filtered_exchanges(&self) -> Vec<&Exchange> {
-        self.exchanges.iter().collect()
+        self.exchanges
+            .iter()
+            .filter(|exchange| self.matches(&exchange.name))
+            .collect()
     }
 
     pub fn filtered_bindings(&self) -> Vec<&Binding> {
-        self.bindings.iter().collect()
+        self.bindings
+            .iter()
+            .filter(|binding| {
+                self.matches(&binding.source)
+                    || self.matches(&binding.destination)
+                    || self.matches(&binding.routing_key)
+            })
+            .collect()
     }
 
     pub fn selected_queue_index(&self) -> Option<usize> {
@@ -108,14 +130,29 @@ impl App {
         &mut self.bindings_table
     }
 
+    pub fn is_filtering(&self) -> bool {
+        self.filtering
+    }
+
+    pub fn filter_value(&self) -> &str {
+        self.filter.value()
+    }
+
     // --- synchronous event handlers (never .await) ---
 
     /// Pure, synchronous key handling. Network work is triggered via `request_*`
     /// spawners, never awaited here (PLAN.md §4.2).
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if self.filtering {
+            self.handle_filter_key(key);
+            return;
+        }
+
         match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
+            KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Esc => self.handle_escape(),
             KeyCode::Char('r') => self.request_refresh(),
+            KeyCode::Char('/') => self.filtering = true,
             KeyCode::Char('1') => self.switch_to(View::Queues),
             KeyCode::Char('2') => self.switch_to(View::Exchanges),
             KeyCode::Char('3') => self.switch_to(View::Bindings),
@@ -238,8 +275,36 @@ impl App {
     }
 
     fn switch_to(&mut self, view: View) {
+        self.filter.clear();
+        self.filtering = false;
         self.view = view;
         self.clamp_selection(view);
+    }
+
+    /// Esc outside filter mode clears an applied filter before quitting.
+    fn handle_escape(&mut self) {
+        if self.filter.is_empty() {
+            self.should_quit = true;
+        } else {
+            self.filter.clear();
+            self.clamp_selection(self.view);
+        }
+    }
+
+    /// While filtering, text edits the query; Enter applies it and Esc clears it.
+    fn handle_filter_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {
+                self.filtering = false;
+                self.filter.clear();
+                self.clamp_selection(self.view);
+            }
+            KeyCode::Enter => self.filtering = false,
+            _ => {
+                self.filter.handle_key(key);
+                self.clamp_selection(self.view);
+            }
+        }
     }
 
     fn current_len(&self) -> usize {
@@ -277,11 +342,25 @@ impl App {
 
     /// Rows currently loaded for `view` (Task 6 makes this filter-aware).
     fn row_count(&self, view: View) -> usize {
-        match view {
-            View::Queues => self.queues.len(),
-            View::Exchanges => self.exchanges.len(),
-            View::Bindings => self.bindings.len(),
+        if view == self.view {
+            match view {
+                View::Queues => self.filtered_queues().len(),
+                View::Exchanges => self.filtered_exchanges().len(),
+                View::Bindings => self.filtered_bindings().len(),
+            }
+        } else {
+            match view {
+                View::Queues => self.queues.len(),
+                View::Exchanges => self.exchanges.len(),
+                View::Bindings => self.bindings.len(),
+            }
         }
+    }
+
+    /// Case-insensitive substring match; an empty query matches every row.
+    fn matches(&self, text: &str) -> bool {
+        let query = self.filter.value().to_lowercase();
+        query.is_empty() || text.to_lowercase().contains(&query)
     }
 }
 
@@ -480,6 +559,111 @@ mod tests {
         app.handle_action(Action::QueuesLoaded(vec![queue("a"), queue("b")]));
         app.handle_key(KeyEvent::from(KeyCode::Char('j')));
         assert_eq!(app.selected_queue_index(), Some(1));
+    }
+
+    #[test]
+    fn slash_enters_filtering_mode() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        assert!(app.is_filtering());
+    }
+
+    #[test]
+    fn typing_while_filtering_narrows_the_current_table() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        for c in "ord".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        let names: Vec<&str> = app
+            .filtered_queues()
+            .iter()
+            .map(|queue| queue.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["orders"]);
+    }
+
+    #[test]
+    fn filtering_is_case_insensitive() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("Orders")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('o')));
+        assert_eq!(app.filtered_queues().len(), 1);
+    }
+
+    #[test]
+    fn enter_keeps_the_filter_and_exits_filtering_mode() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('o')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(!app.is_filtering());
+        assert_eq!(app.filter_value(), "o");
+        assert_eq!(app.filtered_queues().len(), 1);
+    }
+
+    #[test]
+    fn esc_while_filtering_clears_the_query() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('o')));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(!app.is_filtering());
+        assert!(app.filter_value().is_empty());
+        assert_eq!(app.filtered_queues().len(), 2);
+        assert!(!app.should_quit(), "Esc should clear the filter, not quit");
+    }
+
+    #[test]
+    fn esc_clears_an_applied_filter_before_quitting() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('x')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.filter_value().is_empty());
+        assert!(!app.should_quit());
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.should_quit());
+    }
+
+    #[test]
+    fn command_keys_are_typed_into_the_filter_while_filtering() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('q')));
+        assert!(!app.should_quit());
+        assert_eq!(app.filter_value(), "q");
+    }
+
+    #[test]
+    fn switching_views_clears_the_filter() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('o')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        assert!(app.filter_value().is_empty());
+        assert_eq!(app.view(), View::Exchanges);
+    }
+
+    #[test]
+    fn narrowing_the_filter_clamps_the_selection() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![
+            queue("a1"),
+            queue("a2"),
+            queue("b1"),
+        ]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('a')));
+        assert_eq!(app.queues_table_state().selected(), Some(1));
     }
 
     #[test]

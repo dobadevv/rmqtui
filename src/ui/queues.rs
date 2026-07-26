@@ -12,7 +12,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         .style(Style::default().add_modifier(Modifier::BOLD));
 
     let rows: Vec<Row> = app
-        .queues()
+        .filtered_queues()
         .iter()
         .map(|queue| {
             Row::new([
