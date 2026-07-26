@@ -1,5 +1,5 @@
 use crate::rabbit::RabbitError;
-use crate::rabbit::types::Queue;
+use crate::rabbit::types::{Overview, Queue};
 
 #[derive(Clone)]
 pub struct MgmtClient {
@@ -35,6 +35,22 @@ impl MgmtClient {
             .error_for_status()?;
         let queues = response.json::<Vec<Queue>>().await?;
         Ok(queues)
+    }
+
+    fn overview_url(&self) -> String {
+        format!("{}/api/overview", self.base_url)
+    }
+
+    pub async fn overview(&self) -> Result<Overview, RabbitError> {
+        let response = self
+            .http
+            .get(self.overview_url())
+            .basic_auth(&self.username, Some(&self.password))
+            .send()
+            .await?
+            .error_for_status()?;
+        let overview = response.json::<Overview>().await?;
+        Ok(overview)
     }
 }
 
@@ -76,5 +92,22 @@ mod tests {
         let client = MgmtClient::new("http://localhost:15672", "/", "guest", "guest");
         let queues = client.list_queues().await.expect("list_queues failed");
         let _ = queues.len();
+    }
+
+    #[test]
+    fn overview_url_has_no_vhost_segment() {
+        let client = MgmtClient::new("http://localhost:15672", "/", "guest", "guest");
+        assert_eq!(client.overview_url(), "http://localhost:15672/api/overview");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the docker compose broker on localhost"]
+    async fn overview_reports_a_version() {
+        let client = MgmtClient::new("http://localhost:15672", "/", "guest", "guest");
+        let overview = client.overview().await.expect("overview failed");
+        assert!(
+            !overview.rabbitmq_version.is_empty(),
+            "expected a non-empty rabbitmq_version"
+        );
     }
 }

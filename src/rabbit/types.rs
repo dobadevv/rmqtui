@@ -13,6 +13,13 @@ pub struct Queue {
     pub state: String,
 }
 
+/// The broker-global overview from `GET /api/overview`. Only the version is
+/// needed for the status bar; serde ignores every other field.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Overview {
+    pub rabbitmq_version: String,
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct Message {
@@ -64,6 +71,17 @@ mod tests {
         assert_eq!(queue.messages_unacknowledged, 1);
         assert_eq!(queue.consumers, 2);
         assert_eq!(queue.state, "running");
+    }
+
+    #[test]
+    fn overview_deserializes_and_ignores_extra_fields() {
+        let json = r#"{
+            "management_version": "4.0.0",
+            "rabbitmq_version": "4.0.5",
+            "erlang_version": "27.1"
+        }"#;
+        let overview: Overview = serde_json::from_str(json).unwrap();
+        assert_eq!(overview.rabbitmq_version, "4.0.5");
     }
 
     #[test]
