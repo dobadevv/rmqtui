@@ -1,13 +1,19 @@
+use std::time::Instant;
+
+use futures::StreamExt;
 use lapin::{
     BasicProperties, Connection, ConnectionProperties, ExchangeKind,
+    message::Delivery,
     options::{
-        BasicAckOptions, BasicGetOptions, BasicPublishOptions, ExchangeDeclareOptions,
-        ExchangeDeleteOptions, QueueBindOptions, QueueDeclareOptions, QueueDeleteOptions,
-        QueuePurgeOptions,
+        BasicAckOptions, BasicConsumeOptions, BasicGetOptions, BasicPublishOptions,
+        BasicQosOptions, BasicRejectOptions, ExchangeDeclareOptions, ExchangeDeleteOptions,
+        QueueBindOptions, QueueDeclareOptions, QueueDeleteOptions, QueuePurgeOptions,
     },
     types::FieldTable,
 };
+use tokio::sync::{mpsc, watch};
 
+use crate::action::Action;
 use crate::rabbit::RabbitError;
 use crate::rabbit::types::{BindingSpec, ExchangeSpec, Message, PublishSpec, QueueSpec};
 
@@ -110,32 +116,73 @@ impl Broker {
         Ok(())
     }
 
-    pub async fn get_one(&self, queue: &str) -> Result<Option<Message>, RabbitError> {
+    pub async fn peek(&self, queue: &str, count: usize) -> Result<Vec<Message>, RabbitError> {
         let channel = self.connection.create_channel().await?;
-        let Some(delivery) = channel
-            .basic_get(
+        let mut messages = Vec::new();
+        let mut deliveries = Vec::new();
+
+        for _ in 0..count {
+            let Some(delivery) = channel
+                .basic_get(queue.into(), BasicGetOptions { no_ack: false })
+                .await?
+            else {
+                break;
+            };
+
+            let message = message_from_delivery(&delivery);
+            messages.push(message);
+            deliveries.push(delivery);
+        }
+
+        for delivery in deliveries {
+            delivery
+                .acker
+                .reject(BasicRejectOptions { requeue: true })
+                .await?;
+        }
+
+        Ok(messages)
+    }
+
+    pub async fn consume(
+        &self,
+        queue: &str,
+        out: mpsc::Sender<Action>,
+        mut stop: watch::Receiver<bool>,
+    ) -> Result<(), RabbitError> {
+        let channel = self.connection.create_channel().await?;
+        channel.basic_qos(50, BasicQosOptions::default()).await?;
+        let mut consumer = channel
+            .basic_consume(
                 queue.into(),
-                BasicGetOptions { no_ack: false },
+                "rmqtui-tail".into(),
+                BasicConsumeOptions::default(),
+                FieldTable::default(),
             )
-            .await?
-        else {
-            return Ok(None);
-        };
-        let message = Message {
-            routing_key: delivery.routing_key.as_str().to_string(),
-            exchange: delivery.exchange.as_str().to_string(),
-            redelivered: delivery.redelivered,
-            content_type: delivery
-                .properties
-                .content_type()
-                .as_ref()
-                .map(|content_type| content_type.as_str().to_string()),
-            headers: Vec::new(),
-            body: delivery.data.clone(),
-            received_at: std::time::Instant::now(),
-        };
-        delivery.acker.ack(BasicAckOptions::default()).await?;
-        Ok(Some(message))
+            .await?;
+
+        loop {
+            tokio::select! {
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        break;
+                    }
+                }
+                delivery = consumer.next() => {
+                    let Some(delivery) = delivery else {
+                        break;
+                    };
+                    let delivery = delivery?;
+                    let message = message_from_delivery(&delivery);
+                    delivery.acker.ack(BasicAckOptions::default()).await?;
+                    if out.send(Action::Delivery(message)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+
+        Ok(())
     }
 }
 
@@ -149,6 +196,22 @@ fn exchange_kind(kind: &str) -> ExchangeKind {
     }
 }
 
+fn message_from_delivery(delivery: &Delivery) -> Message {
+    Message {
+        routing_key: delivery.routing_key.as_str().to_string(),
+        exchange: delivery.exchange.as_str().to_string(),
+        redelivered: delivery.redelivered,
+        content_type: delivery
+            .properties
+            .content_type()
+            .as_ref()
+            .map(|content_type| content_type.as_str().to_string()),
+        headers: Vec::new(),
+        body: delivery.data.clone(),
+        received_at: Instant::now(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,11 +220,11 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires the docker compose broker on localhost"]
-    async fn declare_publish_get_roundtrip() {
+    async fn peek_requeues_messages() {
         let url = "amqp://guest:guest@localhost:5672/%2f";
         let broker = Broker::connect(url).await.expect("connect failed");
 
-        let queue = format!("rmqtui-test-{}", std::process::id());
+        let queue = format!("rmqtui-peek-{}", std::process::id());
         broker
             .declare_queue(&QueueSpec {
                 name: queue.clone(),
@@ -174,21 +237,21 @@ mod tests {
             .publish(&PublishSpec {
                 exchange: String::new(),
                 routing_key: queue.clone(),
-                body: b"phase-a payload".to_vec(),
+                body: b"peek payload".to_vec(),
                 content_type: Some("text/plain".into()),
             })
             .await
             .expect("publish failed");
 
-        let got = broker.get_one(&queue).await.expect("get failed");
-        let message = got.expect("expected a message, got none");
-        assert_eq!(message.body_utf8_lossy(), "phase-a payload");
+        let first = broker.peek(&queue, 5).await.expect("first peek failed");
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].body_utf8_lossy(), "peek payload");
 
-        let empty = broker.get_one(&queue).await.expect("second get failed");
-        assert!(
-            empty.is_none(),
-            "queue should be empty after the single message"
-        );
+        let second = broker.peek(&queue, 5).await.expect("second peek failed");
+        assert_eq!(second.len(), 1, "peek must requeue the message");
+
+        let purged = broker.purge_queue(&queue).await.expect("purge failed");
+        assert_eq!(purged, 1);
         broker
             .delete_queue(&queue)
             .await
@@ -240,10 +303,12 @@ mod tests {
             .await
             .expect("publish failed");
 
-        let got = broker.get_one(&queue).await.expect("get failed");
-        assert!(got.is_some(), "expected the routed message");
+        let got = broker.peek(&queue, 1).await.expect("peek failed");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].body_utf8_lossy(), "phase-f payload");
 
-        broker.purge_queue(&queue).await.expect("purge failed");
+        let purged = broker.purge_queue(&queue).await.expect("purge failed");
+        assert_eq!(purged, 1);
         broker
             .delete_queue(&queue)
             .await
@@ -280,6 +345,61 @@ mod tests {
             "expected PreconditionFailed, got: {result:?}"
         );
 
+        broker
+            .delete_queue(&queue)
+            .await
+            .expect("cleanup delete failed");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the docker compose broker on localhost"]
+    async fn consume_sends_delivery_and_acks_message() {
+        let url = "amqp://guest:guest@localhost:5672/%2f";
+        let broker = Broker::connect(url).await.expect("connect failed");
+
+        let queue = format!("rmqtui-tail-{}", std::process::id());
+        broker
+            .declare_queue(&QueueSpec {
+                name: queue.clone(),
+                durable: true,
+            })
+            .await
+            .expect("declare failed");
+
+        let (action_tx, mut action_rx) = tokio::sync::mpsc::channel(16);
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let consumer_broker = Broker::connect(url).await.expect("second connect failed");
+        let consumer_queue = queue.clone();
+        let consumer = tokio::spawn(async move {
+            consumer_broker
+                .consume(&consumer_queue, action_tx, stop_rx)
+                .await
+        });
+
+        broker
+            .publish(&PublishSpec {
+                exchange: String::new(),
+                routing_key: queue.clone(),
+                body: b"tail payload".to_vec(),
+                content_type: Some("text/plain".into()),
+            })
+            .await
+            .expect("publish failed");
+
+        let action = tokio::time::timeout(std::time::Duration::from_secs(5), action_rx.recv())
+            .await
+            .expect("timed out waiting for delivery")
+            .expect("action channel closed");
+        match action {
+            Action::Delivery(message) => assert_eq!(message.body_utf8_lossy(), "tail payload"),
+            other => panic!("unexpected action: {other:?}"),
+        }
+
+        stop_tx.send(true).expect("stop signal failed");
+        consumer.await.expect("consumer panicked").expect("consume failed");
+
+        let remaining = broker.peek(&queue, 1).await.expect("peek failed");
+        assert!(remaining.is_empty(), "tail must ack consumed messages");
         broker
             .delete_queue(&queue)
             .await
