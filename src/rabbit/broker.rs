@@ -130,7 +130,9 @@ impl Broker {
                 .content_type()
                 .as_ref()
                 .map(|content_type| content_type.as_str().to_string()),
+            headers: Vec::new(),
             body: delivery.data.clone(),
+            received_at: std::time::Instant::now(),
         };
         delivery.acker.ack(BasicAckOptions::default()).await?;
         Ok(Some(message))

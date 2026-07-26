@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::time::Instant;
 
 use serde::Deserialize;
 
@@ -52,13 +53,27 @@ pub struct Message {
     pub exchange: String,
     pub redelivered: bool,
     pub content_type: Option<String>,
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    pub received_at: Instant,
 }
 
 impl Message {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn body_utf8_lossy(&self) -> Cow<'_, str> {
         String::from_utf8_lossy(&self.body)
+    }
+
+    pub fn exchange_label(&self) -> &str {
+        if self.exchange.is_empty() {
+            "(default)"
+        } else {
+            &self.exchange
+        }
+    }
+
+    pub fn content_type_label(&self) -> &str {
+        self.content_type.as_deref().unwrap_or("(none)")
     }
 }
 
@@ -175,8 +190,45 @@ mod tests {
             exchange: "ex".into(),
             redelivered: false,
             content_type: Some("text/plain".into()),
+            headers: Vec::new(),
             body: b"hello".to_vec(),
+            received_at: std::time::Instant::now(),
         };
         assert_eq!(message.body_utf8_lossy(), "hello");
+    }
+
+    #[test]
+    fn message_body_renders_invalid_utf8_lossily() {
+        let message = Message {
+            routing_key: "k".into(),
+            exchange: "ex".into(),
+            redelivered: true,
+            content_type: None,
+            headers: vec![("x-trace".into(), "abc".into())],
+            body: vec![0xf0, 0x28, 0x8c, 0x28],
+            received_at: std::time::Instant::now(),
+        };
+
+        assert!(
+            message
+                .body_utf8_lossy()
+                .contains(char::REPLACEMENT_CHARACTER)
+        );
+    }
+
+    #[test]
+    fn message_summary_identifies_default_exchange() {
+        let message = Message {
+            routing_key: "orders.created".into(),
+            exchange: String::new(),
+            redelivered: false,
+            content_type: Some("application/json".into()),
+            headers: Vec::new(),
+            body: br#"{"ok":true}"#.to_vec(),
+            received_at: std::time::Instant::now(),
+        };
+
+        assert_eq!(message.exchange_label(), "(default)");
+        assert_eq!(message.content_type_label(), "application/json");
     }
 }

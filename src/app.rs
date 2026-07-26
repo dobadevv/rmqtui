@@ -313,6 +313,7 @@ impl App {
                 self.request_refresh();
             }
             Action::Error(message) => self.status_message = Some(message),
+            Action::MessagesPeeked(_) | Action::Delivery(_) => {}
         }
     }
 
@@ -577,7 +578,9 @@ impl App {
             | View::NewExchange
             | View::NewBinding
             | View::Confirm
-            | View::Publish => None,
+            | View::Publish
+            | View::Peek
+            | View::Tail => None,
         };
 
         if let Some(target) = target {
@@ -915,7 +918,9 @@ impl App {
             | View::NewExchange
             | View::NewBinding
             | View::Confirm
-            | View::Publish => None,
+            | View::Publish
+            | View::Peek
+            | View::Tail => None,
         }
     }
 
@@ -945,7 +950,9 @@ impl App {
             | View::NewExchange
             | View::NewBinding
             | View::Confirm
-            | View::Publish => return,
+            | View::Publish
+            | View::Peek
+            | View::Tail => return,
         };
         clamp_in(state, len);
     }
@@ -962,7 +969,9 @@ impl App {
                 | View::NewExchange
                 | View::NewBinding
                 | View::Confirm
-                | View::Publish => 0,
+                | View::Publish
+                | View::Peek
+                | View::Tail => 0,
             }
         } else {
             match view {
@@ -974,7 +983,9 @@ impl App {
                 | View::NewExchange
                 | View::NewBinding
                 | View::Confirm
-                | View::Publish => 0,
+                | View::Publish
+                | View::Peek
+                | View::Tail => 0,
             }
         }
     }

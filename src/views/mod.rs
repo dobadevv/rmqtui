@@ -11,6 +11,8 @@ pub enum View {
     NewBinding,
     Confirm,
     Publish,
+    Peek,
+    Tail,
 }
 
 impl View {
@@ -26,6 +28,8 @@ impl View {
             View::NewBinding => "New Binding",
             View::Confirm => "Confirm",
             View::Publish => "Publish",
+            View::Peek => "Peek",
+            View::Tail => "Tail",
         }
     }
 
@@ -41,7 +45,9 @@ impl View {
             | View::NewExchange
             | View::NewBinding
             | View::Confirm
-            | View::Publish => View::Queues,
+            | View::Publish
+            | View::Peek
+            | View::Tail => View::Queues,
         }
     }
 }
@@ -73,6 +79,18 @@ mod tests {
     #[test]
     fn publish_view_has_a_title() {
         assert_eq!(View::Publish.title(), "Publish");
+    }
+
+    #[test]
+    fn message_views_have_titles() {
+        assert_eq!(View::Peek.title(), "Peek");
+        assert_eq!(View::Tail.title(), "Tail");
+    }
+
+    #[test]
+    fn tab_cycle_skips_message_views() {
+        assert_eq!(View::Peek.next(), View::Queues);
+        assert_eq!(View::Tail.next(), View::Queues);
     }
 
     #[test]
