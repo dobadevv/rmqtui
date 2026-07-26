@@ -2,6 +2,7 @@ mod bindings;
 mod detail;
 mod exchanges;
 mod forms;
+mod help;
 mod messages;
 mod queues;
 
@@ -50,7 +51,7 @@ fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         View::Confirm => forms::draw_confirm(frame, app, area),
         View::Peek | View::Tail => messages::draw(frame, app, area),
-        View::Help => {}
+        View::Help => help::draw(frame, app, area),
     }
 }
 
@@ -120,5 +121,29 @@ mod tests {
         let app = app_with(ConnectionStatus::Disconnected("connection refused".into()));
         let line = status_line(&app);
         assert!(line.contains("connection refused"), "got: {line}");
+    }
+
+    #[test]
+    fn help_screen_renders_keymap() {
+        let mut app = app_with(ConnectionStatus::Connected("4.0.5".into()));
+        app.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char('?'),
+        ));
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal =
+            ratatui::Terminal::new(backend).expect("test terminal should initialize");
+
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .expect("help view should render");
+
+        let rendered = format!("{:?}", terminal.backend().buffer());
+        assert!(rendered.contains("Help"), "got: {rendered}");
+        assert!(rendered.contains("1/2/3"), "got: {rendered}");
+        assert!(rendered.contains("n"), "got: {rendered}");
+        assert!(rendered.contains("P"), "got: {rendered}");
+        assert!(rendered.contains("m"), "got: {rendered}");
+        assert!(rendered.contains("t"), "got: {rendered}");
+        assert!(rendered.contains("Esc"), "got: {rendered}");
     }
 }
