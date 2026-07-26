@@ -725,9 +725,16 @@ impl App {
     fn confirm_delete_selected(&mut self) {
         let action = match self.view {
             View::Queues => self.selected_queue_name().map(PendingAction::DeleteQueue),
-            View::Exchanges => self
-                .selected_exchange_name()
-                .map(PendingAction::DeleteExchange),
+            View::Exchanges => {
+                let Some(name) = self.selected_exchange_name() else {
+                    return;
+                };
+                if name.is_empty() {
+                    self.status_message = Some("the default exchange cannot be deleted".into());
+                    return;
+                }
+                Some(PendingAction::DeleteExchange(name))
+            }
             _ => None,
         };
         if let Some(action) = action {
@@ -1135,6 +1142,20 @@ mod tests {
         assert_eq!(app.view(), View::Confirm);
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         assert_eq!(app.view(), View::Exchanges);
+    }
+
+    #[test]
+    fn d_on_the_default_exchange_does_not_open_confirmation() {
+        let mut app = test_app();
+        app.handle_action(Action::ExchangesLoaded(vec![exchange("")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+        assert_eq!(app.view(), View::Exchanges);
+        assert!(app.confirmation().is_none());
+        assert_eq!(
+            app.status_message(),
+            Some("the default exchange cannot be deleted")
+        );
     }
 
     #[test]
