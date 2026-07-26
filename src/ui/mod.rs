@@ -1,22 +1,24 @@
+mod queues;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::Paragraph;
 
 use crate::app::{App, ConnectionStatus};
+use crate::views::View;
 
-/// Draw the whole screen: a bordered body placeholder and a one-line status bar.
+/// Draw the whole screen: the current body view and a one-line status bar.
 /// Called every frame from the loop; must never `.await` or block (PLAN.md §4.2).
-pub fn draw(frame: &mut Frame, app: &App) {
-    let areas =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(frame.area());
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let areas = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(frame.area());
     let body_area = areas[0];
     let status_area = areas[1];
 
-    let body = Paragraph::new(format!("{} — press q to quit", app.view().title()))
-        .block(Block::default().borders(Borders::ALL).title("rmqtui"));
-    frame.render_widget(body, body_area);
+    match app.view() {
+        View::Queues => queues::draw(frame, app, body_area),
+    }
 
     let status = Paragraph::new(Line::from(status_line(app)))
         .style(Style::default().bg(Color::DarkGray).fg(Color::White));
