@@ -38,6 +38,7 @@ pub enum PendingAction {
     DeleteQueue(String),
     DeleteExchange(String),
     PurgeQueue(String),
+    TailQueue(String),
 }
 
 impl PendingAction {
@@ -45,7 +46,8 @@ impl PendingAction {
         match self {
             PendingAction::DeleteQueue(name)
             | PendingAction::DeleteExchange(name)
-            | PendingAction::PurgeQueue(name) => name,
+            | PendingAction::PurgeQueue(name)
+            | PendingAction::TailQueue(name) => name,
         }
     }
 
@@ -54,6 +56,7 @@ impl PendingAction {
             PendingAction::DeleteQueue(name) => format!("Delete queue \"{name}\""),
             PendingAction::DeleteExchange(name) => format!("Delete exchange \"{name}\""),
             PendingAction::PurgeQueue(name) => format!("Purge queue \"{name}\""),
+            PendingAction::TailQueue(name) => format!("Tail queue \"{name}\""),
         }
     }
 }
@@ -309,6 +312,8 @@ impl App {
             KeyCode::Char('d') => self.confirm_delete_selected(),
             KeyCode::Char('p') => self.confirm_purge_selected(),
             KeyCode::Char('P') => self.open_publish(),
+            KeyCode::Char('m') => self.peek_selected_queue(),
+            KeyCode::Char('t') => self.confirm_tail_selected(),
             KeyCode::Char('/') => self.filtering = true,
             KeyCode::Char('1') => self.switch_to(View::Queues),
             KeyCode::Char('2') => self.switch_to(View::Exchanges),
@@ -529,6 +534,54 @@ impl App {
                 }
             };
             let _ = action_tx.send(action).await;
+        });
+    }
+
+    pub fn request_peek(&self, queue: String, count: usize) {
+        let Some(broker) = self.broker.clone() else {
+            let _ = self
+                .action_tx
+                .try_send(Action::Error("not connected to the AMQP broker".into()));
+            return;
+        };
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match broker.peek(&queue, count).await {
+                Ok(messages) => Action::MessagesPeeked(messages),
+                Err(error) => {
+                    log::line(&format!("peek failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
+    pub fn start_tail(&mut self, queue: String) {
+        let Some(broker) = self.broker.clone() else {
+            let _ = self
+                .action_tx
+                .try_send(Action::Error("not connected to the AMQP broker".into()));
+            return;
+        };
+
+        if let Some(stop) = self.tail_stop.take() {
+            let _ = stop.send(true);
+        }
+        let (stop_tx, stop_rx) = watch::channel(false);
+        self.tail_stop = Some(stop_tx);
+        self.tail_queue_name = Some(queue.clone());
+        self.tail_paused = false;
+        self.clear_messages();
+        self.view = View::Tail;
+        self.status_message = Some(format!("tailing queue \"{queue}\""));
+
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            if let Err(error) = broker.consume(&queue, action_tx.clone(), stop_rx).await {
+                log::line(&format!("tail failed: {error}"));
+                let _ = action_tx.send(Action::Error(error.to_string())).await;
+            }
         });
     }
 
@@ -884,6 +937,23 @@ impl App {
         }
     }
 
+    fn peek_selected_queue(&mut self) {
+        let Some(queue) = self.selected_queue_name() else {
+            self.status_message = Some("select a queue to peek messages".into());
+            return;
+        };
+        self.request_peek(queue, 10);
+    }
+
+    fn confirm_tail_selected(&mut self) {
+        let Some(queue) = self.selected_queue_name() else {
+            self.status_message = Some("select a queue to tail messages".into());
+            return;
+        };
+        self.confirmation = Some(Confirmation::new(PendingAction::TailQueue(queue)));
+        self.view = View::Confirm;
+    }
+
     fn selected_queue_name(&self) -> Option<String> {
         self.queues_table
             .selected()
@@ -923,6 +993,11 @@ impl App {
             PendingAction::DeleteQueue(name) => self.request_delete_queue(name),
             PendingAction::DeleteExchange(name) => self.request_delete_exchange(name),
             PendingAction::PurgeQueue(name) => self.request_purge_queue(name),
+            PendingAction::TailQueue(name) => {
+                self.close_confirm();
+                self.start_tail(name);
+                return;
+            }
         }
         self.close_confirm();
     }
@@ -1296,6 +1371,47 @@ mod tests {
         assert_eq!(app.view(), View::Tail);
         assert!(app.messages().is_empty());
         assert_eq!(app.messages_table_state().selected(), None);
+    }
+
+    #[test]
+    fn m_without_a_selected_queue_shows_status_message() {
+        let mut app = test_app();
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('m')));
+
+        assert_eq!(
+            app.status_message(),
+            Some("select a queue to peek messages")
+        );
+        assert_eq!(app.view(), View::Queues);
+    }
+
+    #[test]
+    fn t_on_selected_queue_requires_typed_confirmation() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders")]));
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('t')));
+
+        assert_eq!(app.view(), View::Confirm);
+        assert!(
+            app.confirmation()
+                .unwrap()
+                .prompt()
+                .contains("Tail queue \"orders\"")
+        );
+    }
+
+    #[test]
+    fn esc_from_tail_stops_tail_and_returns_to_queues() {
+        let mut app = test_app();
+        app.handle_action(Action::Delivery(message("one")));
+
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+
+        assert_eq!(app.view(), View::Queues);
+        assert_eq!(app.tail_queue_name(), None);
+        assert!(!app.is_tail_paused());
     }
 
     #[test]
