@@ -6,6 +6,10 @@ pub enum View {
     Exchanges,
     Bindings,
     Detail,
+    NewQueue,
+    NewExchange,
+    NewBinding,
+    Confirm,
 }
 
 impl View {
@@ -16,6 +20,10 @@ impl View {
             View::Exchanges => "Exchanges",
             View::Bindings => "Bindings",
             View::Detail => "Detail",
+            View::NewQueue => "New Queue",
+            View::NewExchange => "New Exchange",
+            View::NewBinding => "New Binding",
+            View::Confirm => "Confirm",
         }
     }
 
@@ -27,6 +35,7 @@ impl View {
             View::Exchanges => View::Bindings,
             View::Bindings => View::Queues,
             View::Detail => View::Queues,
+            View::NewQueue | View::NewExchange | View::NewBinding | View::Confirm => View::Queues,
         }
     }
 }
@@ -45,6 +54,14 @@ mod tests {
     #[test]
     fn detail_view_has_a_title() {
         assert_eq!(View::Detail.title(), "Detail");
+    }
+
+    #[test]
+    fn form_and_confirm_views_have_titles() {
+        assert_eq!(View::NewQueue.title(), "New Queue");
+        assert_eq!(View::NewExchange.title(), "New Exchange");
+        assert_eq!(View::NewBinding.title(), "New Binding");
+        assert_eq!(View::Confirm.title(), "Confirm");
     }
 
     #[test]

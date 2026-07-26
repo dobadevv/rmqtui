@@ -325,7 +325,11 @@ impl App {
                 .selected()
                 .and_then(|index| self.filtered_bindings().get(index).copied())
                 .map(|binding| DetailTarget::Binding(binding.clone())),
-            View::Detail => None,
+            View::Detail
+            | View::NewQueue
+            | View::NewExchange
+            | View::NewBinding
+            | View::Confirm => None,
         };
 
         if let Some(target) = target {
@@ -397,7 +401,11 @@ impl App {
             View::Queues => Some(&mut self.queues_table),
             View::Exchanges => Some(&mut self.exchanges_table),
             View::Bindings => Some(&mut self.bindings_table),
-            View::Detail => None,
+            View::Detail
+            | View::NewQueue
+            | View::NewExchange
+            | View::NewBinding
+            | View::Confirm => None,
         }
     }
 
@@ -422,7 +430,11 @@ impl App {
             View::Queues => &mut self.queues_table,
             View::Exchanges => &mut self.exchanges_table,
             View::Bindings => &mut self.bindings_table,
-            View::Detail => return,
+            View::Detail
+            | View::NewQueue
+            | View::NewExchange
+            | View::NewBinding
+            | View::Confirm => return,
         };
         clamp_in(state, len);
     }
@@ -434,14 +446,22 @@ impl App {
                 View::Queues => self.filtered_queues().len(),
                 View::Exchanges => self.filtered_exchanges().len(),
                 View::Bindings => self.filtered_bindings().len(),
-                View::Detail => 0,
+                View::Detail
+                | View::NewQueue
+                | View::NewExchange
+                | View::NewBinding
+                | View::Confirm => 0,
             }
         } else {
             match view {
                 View::Queues => self.queues.len(),
                 View::Exchanges => self.exchanges.len(),
                 View::Bindings => self.bindings.len(),
-                View::Detail => 0,
+                View::Detail
+                | View::NewQueue
+                | View::NewExchange
+                | View::NewBinding
+                | View::Confirm => 0,
             }
         }
     }
