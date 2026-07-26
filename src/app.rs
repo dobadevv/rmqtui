@@ -250,7 +250,7 @@ impl App {
 
         if matches!(
             self.view,
-            View::NewQueue | View::NewExchange | View::NewBinding
+            View::NewQueue | View::NewExchange | View::NewBinding | View::Publish
         ) {
             self.handle_form_key(key);
             return;
@@ -270,6 +270,7 @@ impl App {
             KeyCode::Char('b') => self.open_new_binding(),
             KeyCode::Char('d') => self.confirm_delete_selected(),
             KeyCode::Char('p') => self.confirm_purge_selected(),
+            KeyCode::Char('P') => self.open_publish(),
             KeyCode::Char('/') => self.filtering = true,
             KeyCode::Char('1') => self.switch_to(View::Queues),
             KeyCode::Char('2') => self.switch_to(View::Exchanges),
@@ -608,6 +609,18 @@ impl App {
             ("routing key", ""),
         ]));
         self.view = View::NewBinding;
+    }
+
+    /// Open an empty publish form. An empty exchange targets the default
+    /// exchange, so no field is seeded.
+    fn open_publish(&mut self) {
+        self.form = Some(Form::new(&[
+            ("exchange", ""),
+            ("routing key", ""),
+            ("body", ""),
+            ("content type", ""),
+        ]));
+        self.view = View::Publish;
     }
 
     fn handle_form_key(&mut self, key: KeyEvent) {
@@ -1171,6 +1184,33 @@ mod tests {
             app.handle_key(KeyEvent::from(KeyCode::Char(c)));
         }
         assert_eq!(app.form().map(|f| f.value(0)), Some("orders"));
+    }
+
+    #[test]
+    fn capital_p_opens_the_publish_form() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('P')));
+        assert_eq!(app.view(), View::Publish);
+        assert_eq!(app.form().map(|f| f.fields().len()), Some(4));
+    }
+
+    #[test]
+    fn typing_edits_the_focused_publish_field() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('P')));
+        for c in "events".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        assert_eq!(app.form().map(|f| f.value(0)), Some("events"));
+    }
+
+    #[test]
+    fn esc_cancels_the_publish_form_and_returns_to_queues() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('P')));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.view(), View::Queues);
+        assert!(app.form().is_none());
     }
 
     #[test]
