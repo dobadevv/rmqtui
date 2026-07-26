@@ -1,4 +1,5 @@
 mod action;
+mod app;
 mod cli;
 mod log;
 mod rabbit;
