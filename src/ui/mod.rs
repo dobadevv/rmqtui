@@ -1,7 +1,9 @@
+mod bindings;
+mod exchanges;
 mod queues;
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
@@ -9,22 +11,54 @@ use ratatui::widgets::Paragraph;
 use crate::app::{App, ConnectionStatus};
 use crate::views::View;
 
-/// Draw the whole screen: the current body view and a one-line status bar.
+/// Draw the whole screen: the current body view, filter line, and status bar.
 /// Called every frame from the loop; must never `.await` or block (PLAN.md §4.2).
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let areas = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(frame.area());
-    let body_area = areas[0];
-    let status_area = areas[1];
+    let show_filter = app.is_filtering() || !app.filter_value().is_empty();
+    let areas = if show_filter {
+        Layout::vertical([
+            Constraint::Min(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .split(frame.area())
+    } else {
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(frame.area())
+    };
 
-    match app.view() {
-        View::Queues => queues::draw(frame, app, body_area),
-        View::Exchanges => {}
-        View::Bindings => {}
+    draw_body(frame, app, areas[0]);
+
+    if show_filter {
+        draw_filter(frame, app, areas[1]);
+        draw_status(frame, app, areas[2]);
+    } else {
+        draw_status(frame, app, areas[1]);
     }
+}
 
+fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
+    match app.view() {
+        View::Queues => queues::draw(frame, app, area),
+        View::Exchanges => exchanges::draw(frame, app, area),
+        View::Bindings => bindings::draw(frame, app, area),
+    }
+}
+
+fn draw_filter(frame: &mut Frame, app: &App, area: Rect) {
+    let text = if app.is_filtering() {
+        format!("/{}", app.filter_value())
+    } else {
+        format!("filter: {}  (/ edit · Esc clear)", app.filter_value())
+    };
+    let filter =
+        Paragraph::new(Line::from(text)).style(Style::default().bg(Color::Blue).fg(Color::White));
+    frame.render_widget(filter, area);
+}
+
+fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     let status = Paragraph::new(Line::from(status_line(app)))
         .style(Style::default().bg(Color::DarkGray).fg(Color::White));
-    frame.render_widget(status, status_area);
+    frame.render_widget(status, area);
 }
 
 /// Build the status-bar text: current view, connection state, and any last
@@ -36,10 +70,10 @@ fn status_line(app: &App) -> String {
         ConnectionStatus::Disconnected(reason) => format!("disconnected · {reason}"),
     };
     let mut line = format!(" {} │ {} ", app.view().title(), connection);
-    if let Some(message) = app.status_message() {
-        if !message.is_empty() {
-            line.push_str(&format!("│ {message} "));
-        }
+    if let Some(message) = app.status_message()
+        && !message.is_empty()
+    {
+        line.push_str(&format!("│ {message} "));
     }
     line
 }
