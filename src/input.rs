@@ -11,6 +11,13 @@ impl Input {
         Self::default()
     }
 
+    pub fn with_value(value: &str) -> Self {
+        Self {
+            value: value.to_string(),
+            cursor: value.chars().count(),
+        }
+    }
+
     pub fn value(&self) -> &str {
         &self.value
     }
@@ -66,6 +73,65 @@ impl Input {
         let remove_at = self.byte_offset(self.cursor - 1);
         self.value.remove(remove_at);
         self.cursor -= 1;
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FormField {
+    pub label: String,
+    pub input: Input,
+}
+
+#[derive(Debug, Clone)]
+pub struct Form {
+    fields: Vec<FormField>,
+    focused: usize,
+}
+
+impl Form {
+    pub fn new(fields: &[(&str, &str)]) -> Self {
+        let fields = fields
+            .iter()
+            .map(|(label, default)| FormField {
+                label: (*label).to_string(),
+                input: Input::with_value(default),
+            })
+            .collect();
+        Self { fields, focused: 0 }
+    }
+
+    pub fn fields(&self) -> &[FormField] {
+        &self.fields
+    }
+
+    pub fn focused(&self) -> usize {
+        self.focused
+    }
+
+    pub fn focus_next(&mut self) {
+        if !self.fields.is_empty() {
+            self.focused = (self.focused + 1) % self.fields.len();
+        }
+    }
+
+    pub fn focus_previous(&mut self) {
+        if !self.fields.is_empty() {
+            self.focused = if self.focused == 0 {
+                self.fields.len() - 1
+            } else {
+                self.focused - 1
+            };
+        }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) {
+        if let Some(field) = self.fields.get_mut(self.focused) {
+            field.input.handle_key(key);
+        }
+    }
+
+    pub fn value(&self, index: usize) -> &str {
+        self.fields.get(index).map_or("", |field| field.input.value())
     }
 }
 
@@ -164,5 +230,43 @@ mod tests {
         input.clear();
         assert_eq!(input.value(), "");
         assert_eq!(input.cursor(), 0);
+    }
+
+    #[test]
+    fn with_value_places_the_cursor_at_the_end() {
+        let input = Input::with_value("topic");
+        assert_eq!(input.value(), "topic");
+        assert_eq!(input.cursor(), 5);
+    }
+
+    #[test]
+    fn form_seeds_labels_and_defaults_with_focus_on_the_first_field() {
+        let form = Form::new(&[("name", ""), ("durable", "true")]);
+        assert_eq!(form.fields().len(), 2);
+        assert_eq!(form.fields()[0].label, "name");
+        assert_eq!(form.value(0), "");
+        assert_eq!(form.value(1), "true");
+        assert_eq!(form.focused(), 0);
+    }
+
+    #[test]
+    fn focus_next_and_previous_wrap_around() {
+        let mut form = Form::new(&[("a", ""), ("b", ""), ("c", "")]);
+        form.focus_next();
+        assert_eq!(form.focused(), 1);
+        form.focus_previous();
+        form.focus_previous();
+        assert_eq!(form.focused(), 2);
+    }
+
+    #[test]
+    fn handle_key_edits_only_the_focused_field() {
+        let mut form = Form::new(&[("a", ""), ("b", "")]);
+        form.focus_next();
+        for c in "xy".chars() {
+            form.handle_key(press(KeyCode::Char(c)));
+        }
+        assert_eq!(form.value(0), "");
+        assert_eq!(form.value(1), "xy");
     }
 }
