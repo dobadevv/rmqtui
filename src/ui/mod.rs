@@ -18,6 +18,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     match app.view() {
         View::Queues => queues::draw(frame, app, body_area),
+        View::Exchanges => {}
+        View::Bindings => {}
     }
 
     let status = Paragraph::new(Line::from(status_line(app)))

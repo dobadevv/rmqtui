@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 use crate::action::Action;
 use crate::log;
 use crate::rabbit::mgmt::MgmtClient;
-use crate::rabbit::types::Queue;
+use crate::rabbit::types::{Binding, Exchange, Queue};
 use crate::views::View;
 
 /// Connection state shown in the status bar. `Connecting` is the startup state
@@ -26,6 +26,10 @@ pub struct App {
     should_quit: bool,
     queues: Vec<Queue>,
     queues_table: TableState,
+    exchanges: Vec<Exchange>,
+    exchanges_table: TableState,
+    bindings: Vec<Binding>,
+    bindings_table: TableState,
     mgmt: MgmtClient,
     action_tx: mpsc::Sender<Action>,
 }
@@ -39,6 +43,10 @@ impl App {
             should_quit: false,
             queues: Vec::new(),
             queues_table: TableState::default(),
+            exchanges: Vec::new(),
+            exchanges_table: TableState::default(),
+            bindings: Vec::new(),
+            bindings_table: TableState::default(),
             mgmt,
             action_tx,
         }
@@ -66,6 +74,22 @@ impl App {
         &self.queues
     }
 
+    pub fn exchanges(&self) -> &[Exchange] {
+        &self.exchanges
+    }
+
+    pub fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
+    pub fn filtered_exchanges(&self) -> Vec<&Exchange> {
+        self.exchanges.iter().collect()
+    }
+
+    pub fn filtered_bindings(&self) -> Vec<&Binding> {
+        self.bindings.iter().collect()
+    }
+
     pub fn selected_queue_index(&self) -> Option<usize> {
         self.queues_table.selected()
     }
@@ -74,6 +98,14 @@ impl App {
     /// calls this, at draw time.
     pub fn queues_table_state(&mut self) -> &mut TableState {
         &mut self.queues_table
+    }
+
+    pub fn exchanges_table_state(&mut self) -> &mut TableState {
+        &mut self.exchanges_table
+    }
+
+    pub fn bindings_table_state(&mut self) -> &mut TableState {
+        &mut self.bindings_table
     }
 
     // --- synchronous event handlers (never .await) ---
@@ -98,7 +130,15 @@ impl App {
             Action::SwitchView(view) => self.view = view,
             Action::QueuesLoaded(queues) => {
                 self.queues = queues;
-                self.clamp_queue_selection();
+                self.clamp_selection(View::Queues);
+            }
+            Action::ExchangesLoaded(exchanges) => {
+                self.exchanges = exchanges;
+                self.clamp_selection(View::Exchanges);
+            }
+            Action::BindingsLoaded(bindings) => {
+                self.bindings = bindings;
+                self.clamp_selection(View::Bindings);
             }
             Action::Connected { version } => {
                 self.connection = ConnectionStatus::Connected(version);
@@ -118,6 +158,8 @@ impl App {
     pub fn request_refresh(&self) {
         self.request_overview();
         self.request_queues();
+        self.request_exchanges();
+        self.request_bindings();
     }
 
     /// Fetch the broker overview off the UI task and report the outcome as one
@@ -157,6 +199,40 @@ impl App {
         });
     }
 
+    /// Reload the exchanges table off the UI task and report the outcome as one
+    /// `Action`. Clones `mgmt` + `action_tx` before spawning (D8).
+    pub fn request_exchanges(&self) {
+        let mgmt = self.mgmt.clone();
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match mgmt.list_exchanges().await {
+                Ok(exchanges) => Action::ExchangesLoaded(exchanges),
+                Err(error) => {
+                    log::line(&format!("list_exchanges failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
+    /// Reload the bindings table off the UI task and report the outcome as one
+    /// `Action`. Clones `mgmt` + `action_tx` before spawning (D8).
+    pub fn request_bindings(&self) {
+        let mgmt = self.mgmt.clone();
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match mgmt.list_bindings().await {
+                Ok(bindings) => Action::BindingsLoaded(bindings),
+                Err(error) => {
+                    log::line(&format!("list_bindings failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
     fn select_next_queue(&mut self) {
         if self.queues.is_empty() {
             return;
@@ -180,23 +256,41 @@ impl App {
         self.queues_table.select(Some(previous));
     }
 
-    /// Keep the selection in range after a reload: clear it when empty, otherwise
-    /// pin it to the last row if the table shrank past it.
-    fn clamp_queue_selection(&mut self) {
-        if self.queues.is_empty() {
-            self.queues_table.select(None);
-        } else {
-            let last = self.queues.len() - 1;
-            let selected = self.queues_table.selected().unwrap_or(0).min(last);
-            self.queues_table.select(Some(selected));
+    /// Keep `view`'s selection in range after a reload or filter change.
+    fn clamp_selection(&mut self, view: View) {
+        let len = self.row_count(view);
+        let state = match view {
+            View::Queues => &mut self.queues_table,
+            View::Exchanges => &mut self.exchanges_table,
+            View::Bindings => &mut self.bindings_table,
+        };
+        clamp_in(state, len);
+    }
+
+    /// Rows currently loaded for `view` (Task 6 makes this filter-aware).
+    fn row_count(&self, view: View) -> usize {
+        match view {
+            View::Queues => self.queues.len(),
+            View::Exchanges => self.exchanges.len(),
+            View::Bindings => self.bindings.len(),
         }
+    }
+}
+
+/// Clear the selection when empty, otherwise pin it inside `0..len`.
+fn clamp_in(state: &mut TableState, len: usize) {
+    if len == 0 {
+        state.select(None);
+    } else {
+        let selected = state.selected().unwrap_or(0).min(len - 1);
+        state.select(Some(selected));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rabbit::types::Queue;
+    use crate::rabbit::types::{Binding, Exchange, Queue};
     use crossterm::event::{KeyCode, KeyEvent};
     use tokio::sync::mpsc;
 
@@ -214,6 +308,28 @@ mod tests {
             messages_unacknowledged: 0,
             consumers: 0,
             state: "running".into(),
+        }
+    }
+
+    fn exchange(name: &str) -> Exchange {
+        Exchange {
+            name: name.into(),
+            vhost: "/".into(),
+            kind: "topic".into(),
+            durable: true,
+            auto_delete: false,
+            internal: false,
+            arguments: serde_json::Value::Null,
+        }
+    }
+
+    fn binding(source: &str, destination: &str, routing_key: &str) -> Binding {
+        Binding {
+            source: source.into(),
+            destination: destination.into(),
+            destination_type: "queue".into(),
+            routing_key: routing_key.into(),
+            arguments: serde_json::Value::Null,
         }
     }
 
@@ -274,6 +390,25 @@ mod tests {
         app.handle_action(Action::QueuesLoaded(vec![queue("a"), queue("b")]));
         assert_eq!(app.queues().len(), 2);
         assert_eq!(app.selected_queue_index(), Some(0));
+    }
+
+    #[test]
+    fn exchanges_loaded_stores_rows_and_selects_the_first() {
+        let mut app = test_app();
+        app.handle_action(Action::ExchangesLoaded(vec![
+            exchange("amq.topic"),
+            exchange("events"),
+        ]));
+        assert_eq!(app.filtered_exchanges().len(), 2);
+        assert_eq!(app.exchanges_table_state().selected(), Some(0));
+    }
+
+    #[test]
+    fn bindings_loaded_stores_rows_and_selects_the_first() {
+        let mut app = test_app();
+        app.handle_action(Action::BindingsLoaded(vec![binding("events", "orders", "o.*")]));
+        assert_eq!(app.filtered_bindings().len(), 1);
+        assert_eq!(app.bindings_table_state().selected(), Some(0));
     }
 
     #[test]

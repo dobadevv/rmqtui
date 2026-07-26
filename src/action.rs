@@ -1,4 +1,4 @@
-use crate::rabbit::types::Queue;
+use crate::rabbit::types::{Binding, Exchange, Queue};
 use crate::views::View;
 
 /// Every event in the app — key-derived and network-derived alike — becomes an
@@ -13,11 +13,12 @@ pub enum Action {
     SwitchView(View),
     // data arriving from the network
     QueuesLoaded(Vec<Queue>),
+    ExchangesLoaded(Vec<Exchange>),
+    BindingsLoaded(Vec<Binding>),
     // connection state (drives the status bar)
     Connected { version: String },
     Disconnected(String),
     // user-visible outcomes
     Success(String),
     Error(String),
-    // Phase C+ add: ExchangesLoaded, BindingsLoaded, MessagesPeeked, Delivery, Back
 }

@@ -3,6 +3,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Queues,
+    Exchanges,
+    Bindings,
 }
 
 impl View {
@@ -10,6 +12,17 @@ impl View {
     pub fn title(&self) -> &'static str {
         match self {
             View::Queues => "Queues",
+            View::Exchanges => "Exchanges",
+            View::Bindings => "Bindings",
+        }
+    }
+
+    /// The next browse view, for `Tab` cycling.
+    pub fn next(&self) -> View {
+        match self {
+            View::Queues => View::Exchanges,
+            View::Exchanges => View::Bindings,
+            View::Bindings => View::Queues,
         }
     }
 }
@@ -19,7 +32,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn queues_view_has_a_human_title() {
+    fn each_view_has_a_human_title() {
         assert_eq!(View::Queues.title(), "Queues");
+        assert_eq!(View::Exchanges.title(), "Exchanges");
+        assert_eq!(View::Bindings.title(), "Bindings");
+    }
+
+    #[test]
+    fn next_cycles_queues_exchanges_bindings_and_wraps() {
+        assert_eq!(View::Queues.next(), View::Exchanges);
+        assert_eq!(View::Exchanges.next(), View::Bindings);
+        assert_eq!(View::Bindings.next(), View::Queues);
     }
 }
