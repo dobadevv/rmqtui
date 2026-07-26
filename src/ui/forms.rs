@@ -12,6 +12,7 @@ pub fn draw_form(frame: &mut Frame, app: &App, area: Rect) {
         View::NewQueue => "New Queue",
         View::NewExchange => "New Exchange",
         View::NewBinding => "New Binding",
+        View::Publish => "Publish Message",
         _ => "Form",
     };
 

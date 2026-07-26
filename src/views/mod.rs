@@ -10,6 +10,7 @@ pub enum View {
     NewExchange,
     NewBinding,
     Confirm,
+    Publish,
 }
 
 impl View {
@@ -24,6 +25,7 @@ impl View {
             View::NewExchange => "New Exchange",
             View::NewBinding => "New Binding",
             View::Confirm => "Confirm",
+            View::Publish => "Publish",
         }
     }
 
@@ -35,7 +37,9 @@ impl View {
             View::Exchanges => View::Bindings,
             View::Bindings => View::Queues,
             View::Detail => View::Queues,
-            View::NewQueue | View::NewExchange | View::NewBinding | View::Confirm => View::Queues,
+            View::NewQueue | View::NewExchange | View::NewBinding | View::Confirm | View::Publish => {
+                View::Queues
+            }
         }
     }
 }
@@ -62,6 +66,11 @@ mod tests {
         assert_eq!(View::NewExchange.title(), "New Exchange");
         assert_eq!(View::NewBinding.title(), "New Binding");
         assert_eq!(View::Confirm.title(), "Confirm");
+    }
+
+    #[test]
+    fn publish_view_has_a_title() {
+        assert_eq!(View::Publish.title(), "Publish");
     }
 
     #[test]

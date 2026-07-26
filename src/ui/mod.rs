@@ -44,7 +44,9 @@ fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
         View::Exchanges => exchanges::draw(frame, app, area),
         View::Bindings => bindings::draw(frame, app, area),
         View::Detail => detail::draw(frame, app, area),
-        View::NewQueue | View::NewExchange | View::NewBinding => forms::draw_form(frame, app, area),
+        View::NewQueue | View::NewExchange | View::NewBinding | View::Publish => {
+            forms::draw_form(frame, app, area)
+        }
         View::Confirm => forms::draw_confirm(frame, app, area),
     }
 }

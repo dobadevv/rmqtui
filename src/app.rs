@@ -545,7 +545,8 @@ impl App {
             | View::NewQueue
             | View::NewExchange
             | View::NewBinding
-            | View::Confirm => None,
+            | View::Confirm
+            | View::Publish => None,
         };
 
         if let Some(target) = target {
@@ -844,7 +845,8 @@ impl App {
             | View::NewQueue
             | View::NewExchange
             | View::NewBinding
-            | View::Confirm => None,
+            | View::Confirm
+            | View::Publish => None,
         }
     }
 
@@ -873,7 +875,8 @@ impl App {
             | View::NewQueue
             | View::NewExchange
             | View::NewBinding
-            | View::Confirm => return,
+            | View::Confirm
+            | View::Publish => return,
         };
         clamp_in(state, len);
     }
@@ -889,7 +892,8 @@ impl App {
                 | View::NewQueue
                 | View::NewExchange
                 | View::NewBinding
-                | View::Confirm => 0,
+                | View::Confirm
+                | View::Publish => 0,
             }
         } else {
             match view {
@@ -900,7 +904,8 @@ impl App {
                 | View::NewQueue
                 | View::NewExchange
                 | View::NewBinding
-                | View::Confirm => 0,
+                | View::Confirm
+                | View::Publish => 0,
             }
         }
     }
