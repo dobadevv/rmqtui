@@ -56,18 +56,21 @@ pub struct Message {
 }
 
 impl Message {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn body_utf8_lossy(&self) -> Cow<'_, str> {
         String::from_utf8_lossy(&self.body)
     }
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct QueueSpec {
     pub name: String,
     pub durable: bool,
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct PublishSpec {
     pub exchange: String,
     pub routing_key: String,

@@ -88,6 +88,7 @@ impl App {
         self.should_quit
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn queues(&self) -> &[Queue] {
         &self.queues
     }
@@ -97,10 +98,6 @@ impl App {
             .iter()
             .filter(|queue| self.matches(&queue.name))
             .collect()
-    }
-
-    pub fn exchanges(&self) -> &[Exchange] {
-        &self.exchanges
     }
 
     pub fn bindings(&self) -> &[Binding] {
@@ -125,6 +122,7 @@ impl App {
             .collect()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn selected_queue_index(&self) -> Option<usize> {
         self.queues_table.selected()
     }

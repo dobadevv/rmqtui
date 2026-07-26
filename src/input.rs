@@ -19,6 +19,7 @@ impl Input {
         self.value.is_empty()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn cursor(&self) -> usize {
         self.cursor
     }

@@ -7,10 +7,12 @@ use lapin::{
 use crate::rabbit::RabbitError;
 use crate::rabbit::types::{Message, PublishSpec, QueueSpec};
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct Broker {
     connection: Connection,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl Broker {
     pub async fn connect(amqp_url: &str) -> Result<Self, RabbitError> {
         let connection = Connection::connect(amqp_url, ConnectionProperties::default()).await?;
@@ -55,10 +57,7 @@ impl Broker {
         let Some(delivery) = channel
             .basic_get(
                 queue.into(),
-                BasicGetOptions {
-                    no_ack: false,
-                    ..Default::default()
-                },
+                BasicGetOptions { no_ack: false },
             )
             .await?
         else {

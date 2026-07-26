@@ -6,6 +6,7 @@ use crate::views::View;
 /// as their phase lands; Phase B uses lifecycle, `QueuesLoaded`, connection, and
 /// outcome variants.
 #[derive(Debug)]
+#[allow(dead_code)]
 pub enum Action {
     // lifecycle / navigation
     Quit,
