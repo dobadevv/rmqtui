@@ -116,8 +116,12 @@ impl App {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('r') => self.request_refresh(),
-            KeyCode::Char('j') | KeyCode::Down => self.select_next_queue(),
-            KeyCode::Char('k') | KeyCode::Up => self.select_previous_queue(),
+            KeyCode::Char('1') => self.switch_to(View::Queues),
+            KeyCode::Char('2') => self.switch_to(View::Exchanges),
+            KeyCode::Char('3') => self.switch_to(View::Bindings),
+            KeyCode::Tab => self.switch_to(self.view.next()),
+            KeyCode::Char('j') | KeyCode::Down => self.select_next(),
+            KeyCode::Char('k') | KeyCode::Up => self.select_previous(),
             _ => {}
         }
     }
@@ -127,7 +131,7 @@ impl App {
         match action {
             Action::Quit => self.should_quit = true,
             Action::Refresh => self.request_refresh(),
-            Action::SwitchView(view) => self.view = view,
+            Action::SwitchView(view) => self.switch_to(view),
             Action::QueuesLoaded(queues) => {
                 self.queues = queues;
                 self.clamp_selection(View::Queues);
@@ -233,27 +237,31 @@ impl App {
         });
     }
 
-    fn select_next_queue(&mut self) {
-        if self.queues.is_empty() {
-            return;
-        }
-        let last = self.queues.len() - 1;
-        let next = match self.queues_table.selected() {
-            Some(index) => (index + 1).min(last),
-            None => 0,
-        };
-        self.queues_table.select(Some(next));
+    fn switch_to(&mut self, view: View) {
+        self.view = view;
+        self.clamp_selection(view);
     }
 
-    fn select_previous_queue(&mut self) {
-        if self.queues.is_empty() {
-            return;
+    fn current_len(&self) -> usize {
+        self.row_count(self.view)
+    }
+
+    fn current_table_mut(&mut self) -> &mut TableState {
+        match self.view {
+            View::Queues => &mut self.queues_table,
+            View::Exchanges => &mut self.exchanges_table,
+            View::Bindings => &mut self.bindings_table,
         }
-        let previous = match self.queues_table.selected() {
-            Some(index) => index.saturating_sub(1),
-            None => 0,
-        };
-        self.queues_table.select(Some(previous));
+    }
+
+    fn select_next(&mut self) {
+        let len = self.current_len();
+        select_next_in(self.current_table_mut(), len);
+    }
+
+    fn select_previous(&mut self) {
+        let len = self.current_len();
+        select_previous_in(self.current_table_mut(), len);
     }
 
     /// Keep `view`'s selection in range after a reload or filter change.
@@ -285,6 +293,28 @@ fn clamp_in(state: &mut TableState, len: usize) {
         let selected = state.selected().unwrap_or(0).min(len - 1);
         state.select(Some(selected));
     }
+}
+
+fn select_next_in(state: &mut TableState, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let next = match state.selected() {
+        Some(index) => (index + 1).min(len - 1),
+        None => 0,
+    };
+    state.select(Some(next));
+}
+
+fn select_previous_in(state: &mut TableState, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let previous = match state.selected() {
+        Some(index) => index.saturating_sub(1),
+        None => 0,
+    };
+    state.select(Some(previous));
 }
 
 #[cfg(test)]
@@ -409,6 +439,47 @@ mod tests {
         app.handle_action(Action::BindingsLoaded(vec![binding("events", "orders", "o.*")]));
         assert_eq!(app.filtered_bindings().len(), 1);
         assert_eq!(app.bindings_table_state().selected(), Some(0));
+    }
+
+    #[test]
+    fn number_keys_switch_views() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        assert_eq!(app.view(), View::Exchanges);
+        app.handle_key(KeyEvent::from(KeyCode::Char('3')));
+        assert_eq!(app.view(), View::Bindings);
+        app.handle_key(KeyEvent::from(KeyCode::Char('1')));
+        assert_eq!(app.view(), View::Queues);
+    }
+
+    #[test]
+    fn tab_cycles_through_the_three_views() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        assert_eq!(app.view(), View::Exchanges);
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        assert_eq!(app.view(), View::Bindings);
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        assert_eq!(app.view(), View::Queues);
+    }
+
+    #[test]
+    fn navigation_moves_the_current_views_selection() {
+        let mut app = test_app();
+        app.handle_action(Action::ExchangesLoaded(vec![exchange("a"), exchange("b")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        assert_eq!(app.exchanges_table_state().selected(), Some(1));
+        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+        assert_eq!(app.exchanges_table_state().selected(), Some(0));
+    }
+
+    #[test]
+    fn navigation_on_queues_still_works_after_refactor() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("a"), queue("b")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        assert_eq!(app.selected_queue_index(), Some(1));
     }
 
     #[test]
