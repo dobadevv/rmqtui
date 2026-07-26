@@ -60,10 +60,12 @@ mod tests {
         app.handle_action(Action::QueuesLoaded(vec![Queue {
             name: "orders".into(),
             vhost: "/".into(),
+            durable: true,
             messages_ready: 7,
             messages_unacknowledged: 0,
             consumers: 2,
             state: "running".into(),
+            arguments: serde_json::Value::Null,
         }]));
         app
     }

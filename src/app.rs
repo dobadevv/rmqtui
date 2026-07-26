@@ -413,10 +413,12 @@ mod tests {
         Queue {
             name: name.into(),
             vhost: "/".into(),
+            durable: true,
             messages_ready: 0,
             messages_unacknowledged: 0,
             consumers: 0,
             state: "running".into(),
+            arguments: serde_json::Value::Null,
         }
     }
 

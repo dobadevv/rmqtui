@@ -7,10 +7,12 @@ use serde::Deserialize;
 pub struct Queue {
     pub name: String,
     pub vhost: String,
+    pub durable: bool,
     pub messages_ready: u64,
     pub messages_unacknowledged: u64,
     pub consumers: u64,
     pub state: String,
+    pub arguments: serde_json::Value, // TTL, x-dead-letter-*, x-max-length, ...
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -82,18 +84,22 @@ mod tests {
         let json = r#"{
             "name": "orders",
             "vhost": "/",
+            "durable": true,
             "messages_ready": 3,
             "messages_unacknowledged": 1,
             "consumers": 2,
-            "state": "running"
+            "state": "running",
+            "arguments": { "x-message-ttl": 60000 }
         }"#;
         let queue: Queue = serde_json::from_str(json).unwrap();
         assert_eq!(queue.name, "orders");
         assert_eq!(queue.vhost, "/");
+        assert!(queue.durable);
         assert_eq!(queue.messages_ready, 3);
         assert_eq!(queue.messages_unacknowledged, 1);
         assert_eq!(queue.consumers, 2);
         assert_eq!(queue.state, "running");
+        assert_eq!(queue.arguments["x-message-ttl"], 60000);
     }
 
     #[test]
