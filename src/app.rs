@@ -18,6 +18,15 @@ pub enum ConnectionStatus {
     Disconnected(String), // human-readable reason
 }
 
+/// A snapshot of the row the Detail view is showing. Snapshotting keeps the
+/// pane stable across periodic refreshes of the browse tables.
+#[derive(Debug, Clone)]
+pub enum DetailTarget {
+    Queue(Queue),
+    Exchange(Exchange),
+    Binding(Binding),
+}
+
 /// All UI state, owned on the main task. Background tasks never touch this — they
 /// send `Action`s back over `action_tx` (D1: message-passing, no shared state).
 pub struct App {
@@ -33,6 +42,8 @@ pub struct App {
     bindings_table: TableState,
     filter: Input,
     filtering: bool,
+    detail: Option<DetailTarget>,
+    detail_scroll: u16,
     mgmt: MgmtClient,
     action_tx: mpsc::Sender<Action>,
 }
@@ -52,6 +63,8 @@ impl App {
             bindings_table: TableState::default(),
             filter: Input::new(),
             filtering: false,
+            detail: None,
+            detail_scroll: 0,
             mgmt,
             action_tx,
         }
@@ -138,6 +151,14 @@ impl App {
         self.filter.value()
     }
 
+    pub fn detail(&self) -> Option<&DetailTarget> {
+        self.detail.as_ref()
+    }
+
+    pub fn detail_scroll(&self) -> u16 {
+        self.detail_scroll
+    }
+
     // --- synchronous event handlers (never .await) ---
 
     /// Pure, synchronous key handling. Network work is triggered via `request_*`
@@ -148,9 +169,15 @@ impl App {
             return;
         }
 
+        if self.view == View::Detail {
+            self.handle_detail_key(key);
+            return;
+        }
+
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Esc => self.handle_escape(),
+            KeyCode::Enter => self.open_detail(),
             KeyCode::Char('r') => self.request_refresh(),
             KeyCode::Char('/') => self.filtering = true,
             KeyCode::Char('1') => self.switch_to(View::Queues),
@@ -279,6 +306,62 @@ impl App {
         self.filtering = false;
         self.view = view;
         self.clamp_selection(view);
+    }
+
+    /// Snapshot the selected browse row into `DetailTarget` and open Detail.
+    /// Empty tables or views without a selected row are a no-op.
+    fn open_detail(&mut self) {
+        let target = match self.view {
+            View::Queues => self
+                .queues_table
+                .selected()
+                .and_then(|index| self.filtered_queues().get(index).copied())
+                .map(|queue| DetailTarget::Queue(queue.clone())),
+            View::Exchanges => self
+                .exchanges_table
+                .selected()
+                .and_then(|index| self.filtered_exchanges().get(index).copied())
+                .map(|exchange| DetailTarget::Exchange(exchange.clone())),
+            View::Bindings => self
+                .bindings_table
+                .selected()
+                .and_then(|index| self.filtered_bindings().get(index).copied())
+                .map(|binding| DetailTarget::Binding(binding.clone())),
+            View::Detail => None,
+        };
+
+        if let Some(target) = target {
+            self.detail = Some(target);
+            self.detail_scroll = 0;
+            self.view = View::Detail;
+        }
+    }
+
+    /// Return to the browse view the snapshot came from, preserving browse state.
+    fn close_detail(&mut self) {
+        let view = match &self.detail {
+            Some(DetailTarget::Queue(_)) => View::Queues,
+            Some(DetailTarget::Exchange(_)) => View::Exchanges,
+            Some(DetailTarget::Binding(_)) => View::Bindings,
+            None => View::Queues,
+        };
+        self.detail = None;
+        self.view = view;
+    }
+
+    /// Keys while Detail is open: scroll, return, or quit.
+    fn handle_detail_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Esc => self.close_detail(),
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.detail_scroll = self.detail_scroll.saturating_add(1);
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.detail_scroll = self.detail_scroll.saturating_sub(1);
+            }
+            _ => {}
+        }
     }
 
     /// Esc outside filter mode clears an applied filter before quitting.
@@ -718,5 +801,69 @@ mod tests {
         assert_eq!(app.selected_queue_index(), None);
         app.handle_key(KeyEvent::from(KeyCode::Char('k')));
         assert_eq!(app.selected_queue_index(), None);
+    }
+
+    #[test]
+    fn enter_opens_the_detail_view_for_the_selected_queue() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::Detail);
+        match app.detail() {
+            Some(DetailTarget::Queue(queue)) => assert_eq!(queue.name, "payments"),
+            other => panic!("expected a queue detail, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn esc_returns_from_detail_to_the_source_browse_view() {
+        let mut app = test_app();
+        app.handle_action(Action::ExchangesLoaded(vec![exchange("events")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::Detail);
+        assert!(matches!(app.detail(), Some(DetailTarget::Exchange(_))));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.view(), View::Exchanges);
+        assert!(app.detail().is_none());
+    }
+
+    #[test]
+    fn enter_with_no_selection_does_not_open_detail() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::Queues);
+        assert!(app.detail().is_none());
+    }
+
+    #[test]
+    fn j_and_k_scroll_the_detail_pane_and_clamp_at_the_top() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders")]));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        assert_eq!(app.detail_scroll(), 2);
+        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+        assert_eq!(app.detail_scroll(), 1);
+        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+        assert_eq!(app.detail_scroll(), 0);
+    }
+
+    #[test]
+    fn returning_from_detail_keeps_the_applied_filter() {
+        let mut app = test_app();
+        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('o')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::Detail);
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.view(), View::Queues);
+        assert_eq!(app.filter_value(), "o");
+        assert_eq!(app.filtered_queues().len(), 1);
     }
 }
