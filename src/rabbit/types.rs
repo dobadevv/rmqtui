@@ -78,6 +78,22 @@ pub struct PublishSpec {
     pub content_type: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct ExchangeSpec {
+    pub name: String,
+    pub kind: String,
+    pub durable: bool,
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct BindingSpec {
+    pub source: String,
+    pub destination: String,
+    pub routing_key: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

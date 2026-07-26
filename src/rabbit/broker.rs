@@ -1,11 +1,15 @@
 use lapin::{
-    BasicProperties, Connection, ConnectionProperties,
-    options::{BasicAckOptions, BasicGetOptions, BasicPublishOptions, QueueDeclareOptions},
+    BasicProperties, Connection, ConnectionProperties, ExchangeKind,
+    options::{
+        BasicAckOptions, BasicGetOptions, BasicPublishOptions, ExchangeDeclareOptions,
+        ExchangeDeleteOptions, QueueBindOptions, QueueDeclareOptions, QueueDeleteOptions,
+        QueuePurgeOptions,
+    },
     types::FieldTable,
 };
 
 use crate::rabbit::RabbitError;
-use crate::rabbit::types::{Message, PublishSpec, QueueSpec};
+use crate::rabbit::types::{BindingSpec, ExchangeSpec, Message, PublishSpec, QueueSpec};
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct Broker {
@@ -23,13 +27,67 @@ impl Broker {
         let channel = self.connection.create_channel().await?;
         let options = QueueDeclareOptions {
             durable: spec.durable,
-            exclusive: !spec.durable,
             ..Default::default()
         };
         channel
             .queue_declare(spec.name.as_str().into(), options, FieldTable::default())
             .await?;
         Ok(())
+    }
+
+    pub async fn declare_exchange(&self, spec: &ExchangeSpec) -> Result<(), RabbitError> {
+        let channel = self.connection.create_channel().await?;
+        let options = ExchangeDeclareOptions {
+            durable: spec.durable,
+            ..Default::default()
+        };
+        channel
+            .exchange_declare(
+                spec.name.as_str().into(),
+                exchange_kind(&spec.kind),
+                options,
+                FieldTable::default(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn bind(&self, spec: &BindingSpec) -> Result<(), RabbitError> {
+        let channel = self.connection.create_channel().await?;
+        channel
+            .queue_bind(
+                spec.destination.as_str().into(),
+                spec.source.as_str().into(),
+                spec.routing_key.as_str().into(),
+                QueueBindOptions::default(),
+                FieldTable::default(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_queue(&self, name: &str) -> Result<(), RabbitError> {
+        let channel = self.connection.create_channel().await?;
+        channel
+            .queue_delete(name.into(), QueueDeleteOptions::default())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_exchange(&self, name: &str) -> Result<(), RabbitError> {
+        let channel = self.connection.create_channel().await?;
+        channel
+            .exchange_delete(name.into(), ExchangeDeleteOptions::default())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn purge_queue(&self, name: &str) -> Result<u32, RabbitError> {
+        let channel = self.connection.create_channel().await?;
+        let purged = channel
+            .queue_purge(name.into(), QueuePurgeOptions::default())
+            .await?;
+        Ok(purged)
     }
 
     pub async fn publish(&self, spec: &PublishSpec) -> Result<(), RabbitError> {
@@ -79,10 +137,21 @@ impl Broker {
     }
 }
 
+fn exchange_kind(kind: &str) -> ExchangeKind {
+    match kind {
+        "fanout" => ExchangeKind::Fanout,
+        "topic" => ExchangeKind::Topic,
+        "headers" => ExchangeKind::Headers,
+        "direct" => ExchangeKind::Direct,
+        other => ExchangeKind::Custom(other.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rabbit::types::{PublishSpec, QueueSpec};
+    use crate::rabbit::RabbitError;
+    use crate::rabbit::types::{BindingSpec, ExchangeSpec, PublishSpec, QueueSpec};
 
     #[tokio::test]
     #[ignore = "requires the docker compose broker on localhost"]
@@ -94,7 +163,7 @@ mod tests {
         broker
             .declare_queue(&QueueSpec {
                 name: queue.clone(),
-                durable: false,
+                durable: true,
             })
             .await
             .expect("declare failed");
@@ -118,5 +187,100 @@ mod tests {
             empty.is_none(),
             "queue should be empty after the single message"
         );
+        broker
+            .delete_queue(&queue)
+            .await
+            .expect("cleanup delete failed");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the docker compose broker on localhost"]
+    async fn declare_bind_publish_get_purge_delete_lifecycle() {
+        let url = "amqp://guest:guest@localhost:5672/%2f";
+        let broker = Broker::connect(url).await.expect("connect failed");
+
+        let suffix = std::process::id();
+        let queue = format!("rmqtui-f-q-{suffix}");
+        let exchange = format!("rmqtui-f-x-{suffix}");
+        let routing_key = "rmqtui.key";
+
+        broker
+            .declare_exchange(&ExchangeSpec {
+                name: exchange.clone(),
+                kind: "topic".into(),
+                durable: false,
+            })
+            .await
+            .expect("declare_exchange failed");
+        broker
+            .declare_queue(&QueueSpec {
+                name: queue.clone(),
+                durable: true,
+            })
+            .await
+            .expect("declare_queue failed");
+        broker
+            .bind(&BindingSpec {
+                source: exchange.clone(),
+                destination: queue.clone(),
+                routing_key: routing_key.into(),
+            })
+            .await
+            .expect("bind failed");
+
+        broker
+            .publish(&PublishSpec {
+                exchange: exchange.clone(),
+                routing_key: routing_key.into(),
+                body: b"phase-f payload".to_vec(),
+                content_type: None,
+            })
+            .await
+            .expect("publish failed");
+
+        let got = broker.get_one(&queue).await.expect("get failed");
+        assert!(got.is_some(), "expected the routed message");
+
+        broker.purge_queue(&queue).await.expect("purge failed");
+        broker
+            .delete_queue(&queue)
+            .await
+            .expect("delete_queue failed");
+        broker
+            .delete_exchange(&exchange)
+            .await
+            .expect("delete_exchange failed");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the docker compose broker on localhost"]
+    async fn redeclaring_a_queue_with_different_durability_is_precondition_failed() {
+        let url = "amqp://guest:guest@localhost:5672/%2f";
+        let broker = Broker::connect(url).await.expect("connect failed");
+        let queue = format!("rmqtui-f-pre-{}", std::process::id());
+
+        broker
+            .declare_queue(&QueueSpec {
+                name: queue.clone(),
+                durable: true,
+            })
+            .await
+            .expect("first declare failed");
+
+        let result = broker
+            .declare_queue(&QueueSpec {
+                name: queue.clone(),
+                durable: false,
+            })
+            .await;
+        assert!(
+            matches!(result, Err(RabbitError::PreconditionFailed(_))),
+            "expected PreconditionFailed, got: {result:?}"
+        );
+
+        broker
+            .delete_queue(&queue)
+            .await
+            .expect("cleanup delete failed");
     }
 }
