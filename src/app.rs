@@ -5,11 +5,11 @@ use ratatui::widgets::TableState;
 use tokio::sync::mpsc;
 
 use crate::action::Action;
-use crate::input::Input;
+use crate::input::{Form, Input};
 use crate::log;
 use crate::rabbit::broker::Broker;
 use crate::rabbit::mgmt::MgmtClient;
-use crate::rabbit::types::{Binding, Exchange, Queue};
+use crate::rabbit::types::{Binding, Exchange, Queue, QueueSpec};
 use crate::views::View;
 
 /// Connection state shown in the status bar. `Connecting` is the startup state
@@ -47,6 +47,7 @@ pub struct App {
     filtering: bool,
     detail: Option<DetailTarget>,
     detail_scroll: u16,
+    form: Option<Form>,
     mgmt: MgmtClient,
     broker: Option<Arc<Broker>>,
     action_tx: mpsc::Sender<Action>,
@@ -69,6 +70,7 @@ impl App {
             filtering: false,
             detail: None,
             detail_scroll: 0,
+            form: None,
             mgmt,
             broker: None,
             action_tx,
@@ -166,6 +168,10 @@ impl App {
         self.detail_scroll
     }
 
+    pub fn form(&self) -> Option<&Form> {
+        self.form.as_ref()
+    }
+
     // --- synchronous event handlers (never .await) ---
 
     /// Pure, synchronous key handling. Network work is triggered via `request_*`
@@ -181,11 +187,20 @@ impl App {
             return;
         }
 
+        if matches!(
+            self.view,
+            View::NewQueue | View::NewExchange | View::NewBinding
+        ) {
+            self.handle_form_key(key);
+            return;
+        }
+
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Esc => self.handle_escape(),
             KeyCode::Enter => self.open_detail(),
             KeyCode::Char('r') => self.request_refresh(),
+            KeyCode::Char('n') => self.open_new_for_current_view(),
             KeyCode::Char('/') => self.filtering = true,
             KeyCode::Char('1') => self.switch_to(View::Queues),
             KeyCode::Char('2') => self.switch_to(View::Exchanges),
@@ -311,6 +326,26 @@ impl App {
         });
     }
 
+    fn request_declare_queue(&self, spec: QueueSpec) {
+        let Some(broker) = self.broker.clone() else {
+            let _ = self
+                .action_tx
+                .try_send(Action::Error("not connected to the AMQP broker".into()));
+            return;
+        };
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match broker.declare_queue(&spec).await {
+                Ok(()) => Action::Success(format!("created queue \"{}\"", spec.name)),
+                Err(error) => {
+                    log::line(&format!("declare_queue failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
     fn switch_to(&mut self, view: View) {
         self.filter.clear();
         self.filtering = false;
@@ -376,6 +411,70 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn open_new_for_current_view(&mut self) {
+        if self.view == View::Queues {
+            self.form = Some(Form::new(&[("name", ""), ("durable (true/false)", "true")]));
+            self.view = View::NewQueue;
+        }
+    }
+
+    fn handle_form_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => self.close_form(),
+            KeyCode::Enter => self.submit_current_form(),
+            KeyCode::Tab => {
+                if let Some(form) = self.form.as_mut() {
+                    form.focus_next();
+                }
+            }
+            KeyCode::BackTab => {
+                if let Some(form) = self.form.as_mut() {
+                    form.focus_previous();
+                }
+            }
+            _ => {
+                if let Some(form) = self.form.as_mut() {
+                    form.handle_key(key);
+                }
+            }
+        }
+    }
+
+    fn submit_current_form(&mut self) {
+        match self.view {
+            View::NewQueue => {
+                let Some(spec) = self.build_queue_spec() else {
+                    return;
+                };
+                self.request_declare_queue(spec);
+            }
+            _ => return,
+        }
+        self.close_form();
+    }
+
+    fn close_form(&mut self) {
+        let view = match self.view {
+            View::NewExchange => View::Exchanges,
+            View::NewBinding => View::Bindings,
+            _ => View::Queues,
+        };
+        self.form = None;
+        self.view = view;
+    }
+
+    fn build_queue_spec(&mut self) -> Option<QueueSpec> {
+        let (name, durable) = {
+            let form = self.form.as_ref()?;
+            (form.value(0).trim().to_string(), parse_bool(form.value(1)))
+        };
+        if name.is_empty() {
+            self.status_message = Some("queue name is required".into());
+            return None;
+        }
+        Some(QueueSpec { name, durable })
     }
 
     /// Esc outside filter mode clears an applied filter before quitting.
@@ -517,6 +616,13 @@ fn select_previous_in(state: &mut TableState, len: usize) {
     state.select(Some(previous));
 }
 
+fn parse_bool(value: &str) -> bool {
+    matches!(
+        value.trim().to_lowercase().as_str(),
+        "true" | "yes" | "y" | "1"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -632,6 +738,62 @@ mod tests {
     }
 
     #[test]
+    fn n_on_queues_opens_the_new_queue_form() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        assert_eq!(app.view(), View::NewQueue);
+        assert_eq!(app.form().map(|f| f.fields().len()), Some(2));
+    }
+
+    #[test]
+    fn typing_in_the_form_edits_the_focused_field() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        for c in "orders".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        assert_eq!(app.form().map(|f| f.value(0)), Some("orders"));
+    }
+
+    #[test]
+    fn tab_moves_form_focus() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        assert_eq!(app.form().map(|f| f.focused()), Some(1));
+    }
+
+    #[test]
+    fn esc_cancels_the_form_and_returns_to_queues() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.view(), View::Queues);
+        assert!(app.form().is_none());
+    }
+
+    #[test]
+    fn submitting_an_empty_queue_name_keeps_the_form_open_with_an_error() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::NewQueue);
+        assert_eq!(app.status_message(), Some("queue name is required"));
+    }
+
+    #[test]
+    fn submitting_a_queue_without_a_broker_closes_the_form() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        for c in "orders".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::Queues);
+        assert!(app.form().is_none());
+    }
+
+    #[test]
     fn exchanges_loaded_stores_rows_and_selects_the_first() {
         let mut app = test_app();
         app.handle_action(Action::ExchangesLoaded(vec![
@@ -645,7 +807,9 @@ mod tests {
     #[test]
     fn bindings_loaded_stores_rows_and_selects_the_first() {
         let mut app = test_app();
-        app.handle_action(Action::BindingsLoaded(vec![binding("events", "orders", "o.*")]));
+        app.handle_action(Action::BindingsLoaded(vec![binding(
+            "events", "orders", "o.*",
+        )]));
         assert_eq!(app.filtered_bindings().len(), 1);
         assert_eq!(app.bindings_table_state().selected(), Some(0));
     }
@@ -701,7 +865,10 @@ mod tests {
     #[test]
     fn typing_while_filtering_narrows_the_current_table() {
         let mut app = test_app();
-        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_action(Action::QueuesLoaded(vec![
+            queue("orders"),
+            queue("payments"),
+        ]));
         app.handle_key(KeyEvent::from(KeyCode::Char('/')));
         for c in "ord".chars() {
             app.handle_key(KeyEvent::from(KeyCode::Char(c)));
@@ -726,7 +893,10 @@ mod tests {
     #[test]
     fn enter_keeps_the_filter_and_exits_filtering_mode() {
         let mut app = test_app();
-        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_action(Action::QueuesLoaded(vec![
+            queue("orders"),
+            queue("payments"),
+        ]));
         app.handle_key(KeyEvent::from(KeyCode::Char('/')));
         app.handle_key(KeyEvent::from(KeyCode::Char('o')));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
@@ -738,7 +908,10 @@ mod tests {
     #[test]
     fn esc_while_filtering_clears_the_query() {
         let mut app = test_app();
-        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_action(Action::QueuesLoaded(vec![
+            queue("orders"),
+            queue("payments"),
+        ]));
         app.handle_key(KeyEvent::from(KeyCode::Char('/')));
         app.handle_key(KeyEvent::from(KeyCode::Char('o')));
         app.handle_key(KeyEvent::from(KeyCode::Esc));
@@ -843,7 +1016,10 @@ mod tests {
     #[test]
     fn enter_opens_the_detail_view_for_the_selected_queue() {
         let mut app = test_app();
-        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_action(Action::QueuesLoaded(vec![
+            queue("orders"),
+            queue("payments"),
+        ]));
         app.handle_key(KeyEvent::from(KeyCode::Char('j')));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.view(), View::Detail);
@@ -892,7 +1068,10 @@ mod tests {
     #[test]
     fn returning_from_detail_keeps_the_applied_filter() {
         let mut app = test_app();
-        app.handle_action(Action::QueuesLoaded(vec![queue("orders"), queue("payments")]));
+        app.handle_action(Action::QueuesLoaded(vec![
+            queue("orders"),
+            queue("payments"),
+        ]));
         app.handle_key(KeyEvent::from(KeyCode::Char('/')));
         app.handle_key(KeyEvent::from(KeyCode::Char('o')));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
