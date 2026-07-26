@@ -1,8 +1,9 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::widgets::TableState;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::action::Action;
 use crate::input::{Form, Input};
@@ -10,7 +11,7 @@ use crate::log;
 use crate::rabbit::broker::Broker;
 use crate::rabbit::mgmt::MgmtClient;
 use crate::rabbit::types::{
-    Binding, BindingSpec, Exchange, ExchangeSpec, PublishSpec, Queue, QueueSpec,
+    Binding, BindingSpec, Exchange, ExchangeSpec, Message, PublishSpec, Queue, QueueSpec,
 };
 use crate::views::View;
 
@@ -100,6 +101,11 @@ pub struct App {
     exchanges_table: TableState,
     bindings: Vec<Binding>,
     bindings_table: TableState,
+    messages: VecDeque<Message>,
+    messages_table: TableState,
+    tail_stop: Option<watch::Sender<bool>>,
+    tail_queue_name: Option<String>,
+    tail_paused: bool,
     filter: Input,
     filtering: bool,
     detail: Option<DetailTarget>,
@@ -124,6 +130,11 @@ impl App {
             exchanges_table: TableState::default(),
             bindings: Vec::new(),
             bindings_table: TableState::default(),
+            messages: VecDeque::new(),
+            messages_table: TableState::default(),
+            tail_stop: None,
+            tail_queue_name: None,
+            tail_paused: false,
             filter: Input::new(),
             filtering: false,
             detail: None,
@@ -174,6 +185,10 @@ impl App {
         &self.bindings
     }
 
+    pub fn messages(&self) -> &VecDeque<Message> {
+        &self.messages
+    }
+
     pub fn filtered_exchanges(&self) -> Vec<&Exchange> {
         self.exchanges
             .iter()
@@ -209,6 +224,22 @@ impl App {
 
     pub fn bindings_table_state(&mut self) -> &mut TableState {
         &mut self.bindings_table
+    }
+
+    pub fn messages_table_state(&self) -> &TableState {
+        &self.messages_table
+    }
+
+    pub fn messages_table_state_mut(&mut self) -> &mut TableState {
+        &mut self.messages_table
+    }
+
+    pub fn is_tail_paused(&self) -> bool {
+        self.tail_paused
+    }
+
+    pub fn tail_queue_name(&self) -> Option<&str> {
+        self.tail_queue_name.as_deref()
     }
 
     pub fn is_filtering(&self) -> bool {
@@ -247,6 +278,11 @@ impl App {
 
         if self.view == View::Detail {
             self.handle_detail_key(key);
+            return;
+        }
+
+        if matches!(self.view, View::Peek | View::Tail) {
+            self.handle_messages_key(key);
             return;
         }
 
@@ -302,6 +338,16 @@ impl App {
                 self.bindings = bindings;
                 self.clamp_selection(View::Bindings);
             }
+            Action::MessagesPeeked(messages) => {
+                self.messages = messages.into();
+                clamp_in(&mut self.messages_table, self.messages.len());
+                self.status_message = Some(format!("peeked {} messages", self.messages.len()));
+                self.view = View::Peek;
+            }
+            Action::Delivery(message) => {
+                self.push_tail_message(message);
+                self.view = View::Tail;
+            }
             Action::Connected { version } => {
                 self.connection = ConnectionStatus::Connected(version);
             }
@@ -313,7 +359,6 @@ impl App {
                 self.request_refresh();
             }
             Action::Error(message) => self.status_message = Some(message),
-            Action::MessagesPeeked(_) | Action::Delivery(_) => {}
         }
     }
 
@@ -617,6 +662,23 @@ impl App {
         }
     }
 
+    fn handle_messages_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => self.stop_tail_and_return_to_queues(),
+            KeyCode::Char('q') if self.view == View::Tail => self.stop_tail_and_return_to_queues(),
+            KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char(' ') if self.view == View::Tail => self.tail_paused = !self.tail_paused,
+            KeyCode::Char('c') => self.clear_messages(),
+            KeyCode::Char('j') | KeyCode::Down => {
+                select_next_in(&mut self.messages_table, self.messages.len());
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                select_previous_in(&mut self.messages_table, self.messages.len());
+            }
+            _ => {}
+        }
+    }
+
     fn open_new_for_current_view(&mut self) {
         match self.view {
             View::Queues => {
@@ -913,14 +975,13 @@ impl App {
             View::Queues => Some(&mut self.queues_table),
             View::Exchanges => Some(&mut self.exchanges_table),
             View::Bindings => Some(&mut self.bindings_table),
+            View::Peek | View::Tail => Some(&mut self.messages_table),
             View::Detail
             | View::NewQueue
             | View::NewExchange
             | View::NewBinding
             | View::Confirm
-            | View::Publish
-            | View::Peek
-            | View::Tail => None,
+            | View::Publish => None,
         }
     }
 
@@ -945,14 +1006,13 @@ impl App {
             View::Queues => &mut self.queues_table,
             View::Exchanges => &mut self.exchanges_table,
             View::Bindings => &mut self.bindings_table,
+            View::Peek | View::Tail => &mut self.messages_table,
             View::Detail
             | View::NewQueue
             | View::NewExchange
             | View::NewBinding
             | View::Confirm
-            | View::Publish
-            | View::Peek
-            | View::Tail => return,
+            | View::Publish => return,
         };
         clamp_in(state, len);
     }
@@ -964,30 +1024,53 @@ impl App {
                 View::Queues => self.filtered_queues().len(),
                 View::Exchanges => self.filtered_exchanges().len(),
                 View::Bindings => self.filtered_bindings().len(),
+                View::Peek | View::Tail => self.messages.len(),
                 View::Detail
                 | View::NewQueue
                 | View::NewExchange
                 | View::NewBinding
                 | View::Confirm
-                | View::Publish
-                | View::Peek
-                | View::Tail => 0,
+                | View::Publish => 0,
             }
         } else {
             match view {
                 View::Queues => self.queues.len(),
                 View::Exchanges => self.exchanges.len(),
                 View::Bindings => self.bindings.len(),
+                View::Peek | View::Tail => self.messages.len(),
                 View::Detail
                 | View::NewQueue
                 | View::NewExchange
                 | View::NewBinding
                 | View::Confirm
-                | View::Publish
-                | View::Peek
-                | View::Tail => 0,
+                | View::Publish => 0,
             }
         }
+    }
+
+    fn push_tail_message(&mut self, message: Message) {
+        if self.messages.len() == 500 {
+            self.messages.pop_front();
+        }
+        self.messages.push_back(message);
+        if !self.tail_paused {
+            let last = self.messages.len().saturating_sub(1);
+            self.messages_table.select(Some(last));
+        }
+    }
+
+    fn clear_messages(&mut self) {
+        self.messages.clear();
+        self.messages_table.select(None);
+    }
+
+    fn stop_tail_and_return_to_queues(&mut self) {
+        if let Some(stop) = self.tail_stop.take() {
+            let _ = stop.send(true);
+        }
+        self.tail_queue_name = None;
+        self.tail_paused = false;
+        self.view = View::Queues;
     }
 
     /// Case-insensitive substring match; an empty query matches every row.
@@ -1039,7 +1122,7 @@ fn parse_bool(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rabbit::types::{Binding, Exchange, Queue};
+    use crate::rabbit::types::{Binding, Exchange, Message, Queue};
     use crossterm::event::{KeyCode, KeyEvent};
     use tokio::sync::mpsc;
 
@@ -1081,6 +1164,18 @@ mod tests {
             destination_type: "queue".into(),
             routing_key: routing_key.into(),
             arguments: serde_json::Value::Null,
+        }
+    }
+
+    fn message(body: &str) -> Message {
+        Message {
+            routing_key: "orders.created".into(),
+            exchange: "events".into(),
+            redelivered: false,
+            content_type: Some("text/plain".into()),
+            headers: Vec::new(),
+            body: body.as_bytes().to_vec(),
+            received_at: std::time::Instant::now(),
         }
     }
 
@@ -1148,6 +1243,59 @@ mod tests {
         app.handle_action(Action::QueuesLoaded(vec![queue("a"), queue("b")]));
         assert_eq!(app.queues().len(), 2);
         assert_eq!(app.selected_queue_index(), Some(0));
+    }
+
+    #[test]
+    fn messages_peeked_opens_peek_view_and_selects_first_message() {
+        let mut app = test_app();
+
+        app.handle_action(Action::MessagesPeeked(vec![message("one"), message("two")]));
+
+        assert_eq!(app.view(), View::Peek);
+        assert_eq!(app.messages().len(), 2);
+        assert_eq!(app.messages_table_state().selected(), Some(0));
+        assert_eq!(app.status_message(), Some("peeked 2 messages"));
+    }
+
+    #[test]
+    fn delivery_appends_to_tail_buffer_and_caps_at_500() {
+        let mut app = test_app();
+
+        for index in 0..501 {
+            app.handle_action(Action::Delivery(message(&format!("message {index}"))));
+        }
+
+        assert_eq!(app.view(), View::Tail);
+        assert_eq!(app.messages().len(), 500);
+        assert_eq!(app.messages().front().unwrap().body_utf8_lossy(), "message 1");
+        assert_eq!(
+            app.messages().back().unwrap().body_utf8_lossy(),
+            "message 500"
+        );
+    }
+
+    #[test]
+    fn space_toggles_tail_pause() {
+        let mut app = test_app();
+        app.handle_action(Action::Delivery(message("one")));
+
+        app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+        assert!(app.is_tail_paused());
+
+        app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+        assert!(!app.is_tail_paused());
+    }
+
+    #[test]
+    fn c_clears_messages_without_leaving_tail_view() {
+        let mut app = test_app();
+        app.handle_action(Action::Delivery(message("one")));
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('c')));
+
+        assert_eq!(app.view(), View::Tail);
+        assert!(app.messages().is_empty());
+        assert_eq!(app.messages_table_state().selected(), None);
     }
 
     #[test]
