@@ -8,67 +8,77 @@ mod views;
 
 use anyhow::Result;
 use clap::Parser;
+use crossterm::event::{Event, EventStream, KeyEventKind};
+use futures::StreamExt;
+use tokio::sync::mpsc;
+use tokio::time::{Duration, interval};
 
-use crate::cli::{Cli, Command};
-use crate::rabbit::broker::Broker;
+use crate::action::Action;
+use crate::app::App;
+use crate::cli::Cli;
 use crate::rabbit::mgmt::MgmtClient;
-use crate::rabbit::types::{PublishSpec, QueueSpec};
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    match cli.command {
-        Command::ListQueues => list_queues(&cli).await,
-        Command::TestPublish => test_publish(&cli).await,
-    }
+    install_panic_hook();
+
+    let mgmt = MgmtClient::new(&cli.mgmt_url, &cli.vhost, &cli.username, &cli.password);
+    let (action_tx, mut action_rx) = mpsc::channel::<Action>(64);
+    let mut app = App::new(mgmt, action_tx);
+
+    // Kick off the first connection probe so the status bar fills immediately.
+    app.request_refresh();
+
+    let mut terminal = ratatui::init();
+    let result = run(&mut terminal, &mut app, &mut action_rx).await;
+    ratatui::restore();
+    result
 }
 
-async fn list_queues(cli: &Cli) -> Result<()> {
-    let client = MgmtClient::new(&cli.mgmt_url, &cli.vhost, &cli.username, &cli.password);
-    let queues = client.list_queues().await?;
-    if queues.is_empty() {
-        println!("(no queues)");
-    } else {
-        for queue in &queues {
-            println!(
-                "{:<30} ready={:<6} unacked={:<6} consumers={:<3} {}",
-                queue.name,
-                queue.messages_ready,
-                queue.messages_unacknowledged,
-                queue.consumers,
-                queue.state,
-            );
+/// The event loop (PLAN.md §4.2). Draws, then selects over key events, actions
+/// arriving from background tasks, and a 5-second auto-refresh tick.
+async fn run(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    action_rx: &mut mpsc::Receiver<Action>,
+) -> Result<()> {
+    let mut events = EventStream::new();
+    let mut ticker = interval(Duration::from_secs(5));
+
+    loop {
+        terminal.draw(|frame| ui::draw(frame, app))?;
+
+        tokio::select! {
+            Some(Ok(event)) = events.next() => {
+                if let Event::Key(key) = event {
+                    // Windows sends press AND release — ignore release (G3).
+                    if key.kind == KeyEventKind::Press {
+                        app.handle_key(key);
+                    }
+                }
+            }
+            Some(action) = action_rx.recv() => {
+                app.handle_action(action);
+            }
+            _ = ticker.tick() => {
+                app.request_refresh();
+            }
+        }
+
+        if app.should_quit() {
+            break;
         }
     }
     Ok(())
 }
 
-async fn test_publish(cli: &Cli) -> Result<()> {
-    let broker = Broker::connect(&cli.amqp_url).await?;
-    let queue = format!("rmqtui-test-{}", std::process::id());
-
-    broker
-        .declare_queue(&QueueSpec {
-            name: queue.clone(),
-            durable: false,
-        })
-        .await?;
-    println!("declared queue {queue}");
-
-    let payload = b"hello from rmqtui phase A".to_vec();
-    broker
-        .publish(&PublishSpec {
-            exchange: String::new(),
-            routing_key: queue.clone(),
-            body: payload,
-            content_type: Some("text/plain".into()),
-        })
-        .await?;
-    println!("published 1 message to {queue}");
-
-    match broker.get_one(&queue).await? {
-        Some(message) => println!("read back: {}", message.body_utf8_lossy()),
-        None => println!("read back: (queue empty - unexpected)"),
-    }
-    Ok(())
+/// Restore the terminal even on panic, so a crash never leaves the shell without
+/// echo or a cursor (PLAN.md §4.5). Run `reset` if a dev crash slips through.
+fn install_panic_hook() {
+    let original = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        ratatui::restore();
+        original(info);
+    }));
 }

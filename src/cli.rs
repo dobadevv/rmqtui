@@ -1,5 +1,6 @@
-use clap::{Parser, Subcommand};
+use clap::Parser;
 
+/// rmqtui — a terminal client for RabbitMQ.
 #[derive(Parser, Debug)]
 #[command(name = "rmqtui", version, about)]
 pub struct Cli {
@@ -25,13 +26,4 @@ pub struct Cli {
 
     #[arg(long, env = "RMQTUI_PASSWORD", default_value = "guest")]
     pub password: String,
-
-    #[command(subcommand)]
-    pub command: Command,
-}
-
-#[derive(Subcommand, Debug)]
-pub enum Command {
-    ListQueues,
-    TestPublish,
 }
