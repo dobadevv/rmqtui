@@ -1,4 +1,5 @@
 mod cli;
+mod log;
 mod rabbit;
 
 use anyhow::Result;
