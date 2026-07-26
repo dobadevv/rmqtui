@@ -1,101 +1,69 @@
+mod cli;
 mod rabbit;
 
-use std::io;
+use anyhow::Result;
+use clap::Parser;
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind};
-use ratatui::{
-    DefaultTerminal, Frame,
-    buffer::Buffer,
-    layout::Rect,
-    style::Stylize,
-    symbols::border,
-    text::{Line, Text},
-    widgets::{Block, Paragraph, Widget},
-};
+use crate::cli::{Cli, Command};
+use crate::rabbit::broker::Broker;
+use crate::rabbit::mgmt::MgmtClient;
+use crate::rabbit::types::{PublishSpec, QueueSpec};
 
-#[derive(Debug, Default)]
-pub struct App {
-    counter: u8,
-    exit: bool,
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::ListQueues => list_queues(&cli).await,
+        Command::TestPublish => test_publish(&cli).await,
+    }
 }
 
-impl App {
-    /// runs the application's main loop until the user quits
-    pub fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
-        while !self.exit {
-            terminal.draw(|frame| self.draw(frame))?;
-            self.handle_events()?;
-        }
-        Ok(())
-    }
-
-    fn draw(&self, frame: &mut Frame) {
-        frame.render_widget(self, frame.area());
-    }
-
-    /// updates the application's state based on user input
-    fn handle_events(&mut self) -> io::Result<()> {
-        match event::read()? {
-            // it's important to check that the event is a key press event as
-            // crossterm also emits key release and repeat events on Windows.
-            Event::Key(key_event) if key_event.kind == KeyEventKind::Press => {
-                self.handle_key_event(key_event)
-            }
-            _ => {}
-        };
-        Ok(())
-    }
-
-    fn handle_key_event(&mut self, key_event: KeyEvent) {
-        match key_event.code {
-            KeyCode::Char('q') => self.exit(),
-            KeyCode::Left => self.decrement_counter(),
-            KeyCode::Right => self.increment_counter(),
-            _ => {}
+async fn list_queues(cli: &Cli) -> Result<()> {
+    let client = MgmtClient::new(&cli.mgmt_url, &cli.vhost, &cli.username, &cli.password);
+    let queues = client.list_queues().await?;
+    if queues.is_empty() {
+        println!("(no queues)");
+    } else {
+        for queue in &queues {
+            println!(
+                "{:<30} ready={:<6} unacked={:<6} consumers={:<3} {}",
+                queue.name,
+                queue.messages_ready,
+                queue.messages_unacknowledged,
+                queue.consumers,
+                queue.state,
+            );
         }
     }
-
-    fn exit(&mut self) {
-        self.exit = true;
-    }
-
-    fn increment_counter(&mut self) {
-        self.counter += 1;
-    }
-
-    fn decrement_counter(&mut self) {
-        self.counter -= 1;
-    }
+    Ok(())
 }
 
-impl Widget for &App {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        let title = Line::from(" Counter App Tutorial ".bold());
-        let instructions = Line::from(vec![
-            " Decrement ".into(),
-            "<Left>".blue().bold(),
-            " Increment ".into(),
-            "<Right>".blue().bold(),
-            " Quit ".into(),
-            "<Q> ".blue().bold(),
-        ]);
-        let block = Block::bordered()
-            .title(title.centered())
-            .title_bottom(instructions.centered())
-            .border_set(border::THICK);
+async fn test_publish(cli: &Cli) -> Result<()> {
+    let broker = Broker::connect(&cli.amqp_url).await?;
+    let queue = format!("rmqtui-test-{}", std::process::id());
 
-        let counter_text = Text::from(vec![Line::from(vec![
-            "Value: ".into(),
-            self.counter.to_string().yellow(),
-        ])]);
+    broker
+        .declare_queue(&QueueSpec {
+            name: queue.clone(),
+            durable: false,
+        })
+        .await?;
+    println!("declared queue {queue}");
 
-        Paragraph::new(counter_text)
-            .centered()
-            .block(block)
-            .render(area, buf);
+    let payload = b"hello from rmqtui phase A".to_vec();
+    broker
+        .publish(&PublishSpec {
+            exchange: String::new(),
+            routing_key: queue.clone(),
+            body: payload,
+            content_type: Some("text/plain".into()),
+        })
+        .await?;
+    println!("published 1 message to {queue}");
+
+    match broker.get_one(&queue).await? {
+        Some(message) => println!("read back: {}", message.body_utf8_lossy()),
+        None => println!("read back: (queue empty - unexpected)"),
     }
-}
-
-fn main() -> io::Result<()> {
-    ratatui::run(|terminal| App::default().run(terminal))
+    Ok(())
 }

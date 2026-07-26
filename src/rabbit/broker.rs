@@ -115,6 +115,9 @@ mod tests {
         assert_eq!(message.body_utf8_lossy(), "phase-a payload");
 
         let empty = broker.get_one(&queue).await.expect("second get failed");
-        assert!(empty.is_none(), "queue should be empty after the single message");
+        assert!(
+            empty.is_none(),
+            "queue should be empty after the single message"
+        );
     }
 }

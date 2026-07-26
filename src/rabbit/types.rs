@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
 pub struct Queue {
     pub name: String,
     pub vhost: String,
@@ -13,6 +14,7 @@ pub struct Queue {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct Message {
     pub routing_key: String,
     pub exchange: String,

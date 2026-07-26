@@ -3,6 +3,7 @@ use std::fmt;
 /// Domain errors from the RabbitMQ backends, classified so callers can show an
 /// actionable message.
 #[derive(Debug)]
+#[allow(dead_code)]
 pub enum RabbitError {
     ManagementUnavailable,
     Unauthorized,
@@ -21,7 +22,10 @@ impl fmt::Display for RabbitError {
                 "management API unavailable - enable it with `rabbitmq-plugins enable rabbitmq_management`"
             ),
             RabbitError::Unauthorized => {
-                write!(formatter, "unauthorized - check the username and RMQTUI_PASSWORD")
+                write!(
+                    formatter,
+                    "unauthorized - check the username and RMQTUI_PASSWORD"
+                )
             }
             RabbitError::ConnectionRefused => {
                 write!(formatter, "connection refused - is the broker running?")
@@ -76,7 +80,11 @@ mod tests {
                 .to_string()
                 .contains("rabbitmq_management")
         );
-        assert!(RabbitError::Unauthorized.to_string().contains("RMQTUI_PASSWORD"));
+        assert!(
+            RabbitError::Unauthorized
+                .to_string()
+                .contains("RMQTUI_PASSWORD")
+        );
         assert_eq!(
             RabbitError::PreconditionFailed("inequivalent arg 'x-max-length'".into()).to_string(),
             "precondition failed: inequivalent arg 'x-max-length'"
