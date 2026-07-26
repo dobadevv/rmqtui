@@ -2,6 +2,7 @@ mod bindings;
 mod detail;
 mod exchanges;
 mod forms;
+mod messages;
 mod queues;
 
 use ratatui::Frame;
@@ -48,9 +49,7 @@ fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
             forms::draw_form(frame, app, area)
         }
         View::Confirm => forms::draw_confirm(frame, app, area),
-        View::Peek | View::Tail => {
-            frame.render_widget(Paragraph::new("Messages").block(Default::default()), area);
-        }
+        View::Peek | View::Tail => messages::draw(frame, app, area),
     }
 }
 
