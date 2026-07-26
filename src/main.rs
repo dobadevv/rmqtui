@@ -1,6 +1,7 @@
 mod action;
 mod app;
 mod cli;
+mod input;
 mod log;
 mod rabbit;
 mod ui;
