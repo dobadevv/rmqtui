@@ -1,4 +1,5 @@
 mod bindings;
+mod detail;
 mod exchanges;
 mod queues;
 
@@ -41,7 +42,7 @@ fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
         View::Queues => queues::draw(frame, app, area),
         View::Exchanges => exchanges::draw(frame, app, area),
         View::Bindings => bindings::draw(frame, app, area),
-        View::Detail => {}
+        View::Detail => detail::draw(frame, app, area),
     }
 }
 
