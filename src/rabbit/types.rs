@@ -13,6 +13,29 @@ pub struct Queue {
     pub state: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct Exchange {
+    pub name: String, // "" is the default exchange, rendered as "(default)".
+    pub vhost: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub durable: bool,
+    pub auto_delete: bool,
+    pub internal: bool,
+    pub arguments: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct Binding {
+    pub source: String,
+    pub destination: String,
+    pub destination_type: String,
+    pub routing_key: String,
+    pub arguments: serde_json::Value,
+}
+
 /// The broker-global overview from `GET /api/overview`. Only the version is
 /// needed for the status bar; serde ignores every other field.
 #[derive(Debug, Clone, Deserialize)]
@@ -71,6 +94,42 @@ mod tests {
         assert_eq!(queue.messages_unacknowledged, 1);
         assert_eq!(queue.consumers, 2);
         assert_eq!(queue.state, "running");
+    }
+
+    #[test]
+    fn exchange_deserializes_and_renames_type_to_kind() {
+        let json = r#"{
+            "name": "events",
+            "vhost": "/",
+            "type": "topic",
+            "durable": true,
+            "auto_delete": false,
+            "internal": false,
+            "arguments": {}
+        }"#;
+        let exchange: Exchange = serde_json::from_str(json).unwrap();
+        assert_eq!(exchange.name, "events");
+        assert_eq!(exchange.kind, "topic");
+        assert!(exchange.durable);
+        assert!(!exchange.auto_delete);
+        assert!(!exchange.internal);
+    }
+
+    #[test]
+    fn binding_deserializes_from_management_json() {
+        let json = r#"{
+            "source": "events",
+            "vhost": "/",
+            "destination": "orders",
+            "destination_type": "queue",
+            "routing_key": "order.*",
+            "arguments": {}
+        }"#;
+        let binding: Binding = serde_json::from_str(json).unwrap();
+        assert_eq!(binding.source, "events");
+        assert_eq!(binding.destination, "orders");
+        assert_eq!(binding.destination_type, "queue");
+        assert_eq!(binding.routing_key, "order.*");
     }
 
     #[test]
