@@ -7,6 +7,8 @@ mod rabbit;
 mod ui;
 mod views;
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use clap::Parser;
 use crossterm::event::{Event, EventStream, KeyEventKind};
@@ -17,6 +19,7 @@ use tokio::time::{Duration, interval};
 use crate::action::Action;
 use crate::app::App;
 use crate::cli::Cli;
+use crate::rabbit::broker::Broker;
 use crate::rabbit::mgmt::MgmtClient;
 
 #[tokio::main]
@@ -27,6 +30,11 @@ async fn main() -> Result<()> {
     let mgmt = MgmtClient::new(&cli.mgmt_url, &cli.vhost, &cli.username, &cli.password);
     let (action_tx, mut action_rx) = mpsc::channel::<Action>(64);
     let mut app = App::new(mgmt, action_tx);
+
+    match Broker::connect(&cli.amqp_url).await {
+        Ok(broker) => app.attach_broker(Arc::new(broker)),
+        Err(error) => log::line(&format!("broker connect failed: {error}")),
+    }
 
     // Kick off the first connection probe so the status bar fills immediately.
     app.request_refresh();

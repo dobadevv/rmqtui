@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::widgets::TableState;
 use tokio::sync::mpsc;
@@ -5,6 +7,7 @@ use tokio::sync::mpsc;
 use crate::action::Action;
 use crate::input::Input;
 use crate::log;
+use crate::rabbit::broker::Broker;
 use crate::rabbit::mgmt::MgmtClient;
 use crate::rabbit::types::{Binding, Exchange, Queue};
 use crate::views::View;
@@ -45,6 +48,7 @@ pub struct App {
     detail: Option<DetailTarget>,
     detail_scroll: u16,
     mgmt: MgmtClient,
+    broker: Option<Arc<Broker>>,
     action_tx: mpsc::Sender<Action>,
 }
 
@@ -66,8 +70,13 @@ impl App {
             detail: None,
             detail_scroll: 0,
             mgmt,
+            broker: None,
             action_tx,
         }
+    }
+
+    pub fn attach_broker(&mut self, broker: Arc<Broker>) {
+        self.broker = Some(broker);
     }
 
     // --- read accessors for the UI ---
@@ -212,7 +221,10 @@ impl App {
             Action::Disconnected(reason) => {
                 self.connection = ConnectionStatus::Disconnected(reason);
             }
-            Action::Success(message) => self.status_message = Some(message),
+            Action::Success(message) => {
+                self.status_message = Some(message);
+                self.request_refresh();
+            }
             Action::Error(message) => self.status_message = Some(message),
         }
     }
@@ -602,6 +614,13 @@ mod tests {
         let mut app = test_app();
         app.handle_action(Action::Error("boom".into()));
         assert_eq!(app.status_message(), Some("boom"));
+    }
+
+    #[tokio::test]
+    async fn success_action_sets_the_status_and_refreshes() {
+        let mut app = test_app();
+        app.handle_action(Action::Success("created queue \"orders\"".into()));
+        assert_eq!(app.status_message(), Some("created queue \"orders\""));
     }
 
     #[test]
