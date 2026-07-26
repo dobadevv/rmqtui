@@ -25,7 +25,7 @@ pub struct Broker {
 #[cfg_attr(not(test), allow(dead_code))]
 impl Broker {
     pub async fn connect(amqp_url: &str) -> Result<Self, RabbitError> {
-        let connection = Connection::connect(amqp_url, ConnectionProperties::default()).await?;
+        let connection = Connection::connect(amqp_url, connection_properties()).await?;
         Ok(Self { connection })
     }
 
@@ -186,6 +186,10 @@ impl Broker {
     }
 }
 
+fn connection_properties() -> ConnectionProperties {
+    ConnectionProperties::default().enable_auto_recover()
+}
+
 fn exchange_kind(kind: &str) -> ExchangeKind {
     match kind {
         "fanout" => ExchangeKind::Fanout,
@@ -217,6 +221,16 @@ mod tests {
     use super::*;
     use crate::rabbit::RabbitError;
     use crate::rabbit::types::{BindingSpec, ExchangeSpec, PublishSpec, QueueSpec};
+
+    #[test]
+    fn connection_properties_enable_auto_recovery() {
+        let properties = connection_properties();
+        let rendered = format!("{properties:?}");
+        assert!(
+            rendered.contains("auto_recover: true"),
+            "expected auto recovery in {rendered}"
+        );
+    }
 
     #[tokio::test]
     #[ignore = "requires the docker compose broker on localhost"]
