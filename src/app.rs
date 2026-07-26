@@ -9,7 +9,9 @@ use crate::input::{Form, Input};
 use crate::log;
 use crate::rabbit::broker::Broker;
 use crate::rabbit::mgmt::MgmtClient;
-use crate::rabbit::types::{Binding, BindingSpec, Exchange, ExchangeSpec, Queue, QueueSpec};
+use crate::rabbit::types::{
+    Binding, BindingSpec, Exchange, ExchangeSpec, PublishSpec, Queue, QueueSpec,
+};
 use crate::views::View;
 
 /// Connection state shown in the status bar. `Connecting` is the startup state
@@ -456,6 +458,34 @@ impl App {
         });
     }
 
+    fn request_publish(&self, spec: PublishSpec) {
+        let Some(broker) = self.broker.clone() else {
+            let _ = self
+                .action_tx
+                .try_send(Action::Error("not connected to the AMQP broker".into()));
+            return;
+        };
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let target = if spec.exchange.is_empty() {
+                "(default)".to_string()
+            } else {
+                format!("\"{}\"", spec.exchange)
+            };
+            let action = match broker.publish(&spec).await {
+                Ok(()) => Action::Success(format!(
+                    "published to {target} with routing key \"{}\"",
+                    spec.routing_key
+                )),
+                Err(error) => {
+                    log::line(&format!("publish failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
     fn request_delete_queue(&self, name: String) {
         let Some(broker) = self.broker.clone() else {
             let _ = self
@@ -665,6 +695,10 @@ impl App {
                 };
                 self.request_bind(spec);
             }
+            View::Publish => {
+                let spec = self.build_publish_spec();
+                self.request_publish(spec);
+            }
             _ => return,
         }
         self.close_form();
@@ -734,6 +768,24 @@ impl App {
             destination,
             routing_key,
         })
+    }
+
+    /// Read the publish form into a `PublishSpec`. The body is not trimmed
+    /// because payload whitespace is meaningful.
+    fn build_publish_spec(&self) -> PublishSpec {
+        let form = self.form.as_ref();
+        let exchange = form.map_or(String::new(), |form| form.value(0).trim().to_string());
+        let routing_key = form.map_or(String::new(), |form| form.value(1).trim().to_string());
+        let body = form.map_or(String::new(), |form| form.value(2).to_string());
+        let content_type = form
+            .map(|form| form.value(3).trim().to_string())
+            .filter(|value| !value.is_empty());
+        PublishSpec {
+            exchange,
+            routing_key,
+            body: body.into_bytes(),
+            content_type,
+        }
     }
 
     fn confirm_delete_selected(&mut self) {
@@ -811,7 +863,11 @@ impl App {
     }
 
     fn close_confirm(&mut self) {
-        let view = match self.confirmation.as_ref().map(|confirmation| &confirmation.action) {
+        let view = match self
+            .confirmation
+            .as_ref()
+            .map(|confirmation| &confirmation.action)
+        {
             Some(PendingAction::DeleteExchange(_)) => View::Exchanges,
             _ => View::Queues,
         };
@@ -1214,6 +1270,58 @@ mod tests {
     }
 
     #[test]
+    fn build_publish_spec_reads_all_four_fields() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('P')));
+        for c in "events".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        for c in "order.new".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        for c in "hello".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        for c in "text/plain".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+
+        let spec = app.build_publish_spec();
+        assert_eq!(spec.exchange, "events");
+        assert_eq!(spec.routing_key, "order.new");
+        assert_eq!(spec.body, b"hello".to_vec());
+        assert_eq!(spec.content_type.as_deref(), Some("text/plain"));
+    }
+
+    #[test]
+    fn build_publish_spec_treats_an_empty_content_type_as_none() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('P')));
+        let spec = app.build_publish_spec();
+        assert_eq!(
+            spec.exchange, "",
+            "empty exchange targets the default exchange"
+        );
+        assert!(spec.body.is_empty());
+        assert!(spec.content_type.is_none());
+    }
+
+    #[test]
+    fn submitting_a_publish_without_a_broker_closes_the_form() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('P')));
+        for c in "events".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::Queues);
+        assert!(app.form().is_none());
+    }
+
+    #[test]
     fn tab_moves_form_focus() {
         let mut app = test_app();
         app.handle_key(KeyEvent::from(KeyCode::Char('n')));
@@ -1323,7 +1431,10 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('b')));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.view(), View::NewBinding);
-        assert_eq!(app.status_message(), Some("source and destination are required"));
+        assert_eq!(
+            app.status_message(),
+            Some("source and destination are required")
+        );
     }
 
     #[test]
