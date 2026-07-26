@@ -9,7 +9,7 @@ use crate::input::{Form, Input};
 use crate::log;
 use crate::rabbit::broker::Broker;
 use crate::rabbit::mgmt::MgmtClient;
-use crate::rabbit::types::{Binding, Exchange, ExchangeSpec, Queue, QueueSpec};
+use crate::rabbit::types::{Binding, BindingSpec, Exchange, ExchangeSpec, Queue, QueueSpec};
 use crate::views::View;
 
 /// Connection state shown in the status bar. `Connecting` is the startup state
@@ -201,6 +201,7 @@ impl App {
             KeyCode::Enter => self.open_detail(),
             KeyCode::Char('r') => self.request_refresh(),
             KeyCode::Char('n') => self.open_new_for_current_view(),
+            KeyCode::Char('b') => self.open_new_binding(),
             KeyCode::Char('/') => self.filtering = true,
             KeyCode::Char('1') => self.switch_to(View::Queues),
             KeyCode::Char('2') => self.switch_to(View::Exchanges),
@@ -366,6 +367,26 @@ impl App {
         });
     }
 
+    fn request_bind(&self, spec: BindingSpec) {
+        let Some(broker) = self.broker.clone() else {
+            let _ = self
+                .action_tx
+                .try_send(Action::Error("not connected to the AMQP broker".into()));
+            return;
+        };
+        let action_tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let action = match broker.bind(&spec).await {
+                Ok(()) => Action::Success(format!("bound {} → {}", spec.source, spec.destination)),
+                Err(error) => {
+                    log::line(&format!("bind failed: {error}"));
+                    Action::Error(error.to_string())
+                }
+            };
+            let _ = action_tx.send(action).await;
+        });
+    }
+
     fn switch_to(&mut self, view: View) {
         self.filter.clear();
         self.filtering = false;
@@ -451,6 +472,15 @@ impl App {
         }
     }
 
+    fn open_new_binding(&mut self) {
+        self.form = Some(Form::new(&[
+            ("source exchange", ""),
+            ("destination queue", ""),
+            ("routing key", ""),
+        ]));
+        self.view = View::NewBinding;
+    }
+
     fn handle_form_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Esc => self.close_form(),
@@ -486,6 +516,12 @@ impl App {
                     return;
                 };
                 self.request_declare_exchange(spec);
+            }
+            View::NewBinding => {
+                let Some(spec) = self.build_binding_spec() else {
+                    return;
+                };
+                self.request_bind(spec);
             }
             _ => return,
         }
@@ -535,6 +571,26 @@ impl App {
             name,
             kind,
             durable,
+        })
+    }
+
+    fn build_binding_spec(&mut self) -> Option<BindingSpec> {
+        let (source, destination, routing_key) = {
+            let form = self.form.as_ref()?;
+            (
+                form.value(0).trim().to_string(),
+                form.value(1).trim().to_string(),
+                form.value(2).trim().to_string(),
+            )
+        };
+        if source.is_empty() || destination.is_empty() {
+            self.status_message = Some("source and destination are required".into());
+            return None;
+        }
+        Some(BindingSpec {
+            source,
+            destination,
+            routing_key,
         })
     }
 
@@ -902,6 +958,31 @@ mod tests {
         )]));
         assert_eq!(app.filtered_bindings().len(), 1);
         assert_eq!(app.bindings_table_state().selected(), Some(0));
+    }
+
+    #[test]
+    fn b_opens_the_new_binding_form() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+        assert_eq!(app.view(), View::NewBinding);
+        assert_eq!(app.form().map(|f| f.fields().len()), Some(3));
+    }
+
+    #[test]
+    fn cancelling_the_binding_form_returns_to_bindings() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.view(), View::Bindings);
+    }
+
+    #[test]
+    fn submitting_a_binding_without_a_source_keeps_the_form_open() {
+        let mut app = test_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.view(), View::NewBinding);
+        assert_eq!(app.status_message(), Some("source and destination are required"));
     }
 
     #[test]
