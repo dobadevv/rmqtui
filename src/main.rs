@@ -1,6 +1,8 @@
+mod action;
 mod cli;
 mod log;
 mod rabbit;
+mod views;
 
 use anyhow::Result;
 use clap::Parser;
