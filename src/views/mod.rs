@@ -37,9 +37,11 @@ impl View {
             View::Exchanges => View::Bindings,
             View::Bindings => View::Queues,
             View::Detail => View::Queues,
-            View::NewQueue | View::NewExchange | View::NewBinding | View::Confirm | View::Publish => {
-                View::Queues
-            }
+            View::NewQueue
+            | View::NewExchange
+            | View::NewBinding
+            | View::Confirm
+            | View::Publish => View::Queues,
         }
     }
 }
