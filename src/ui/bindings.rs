@@ -1,26 +1,27 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, Borders, Row, Table};
+use ratatui::text::Span;
+use ratatui::widgets::{Block, Borders, Cell, Row, Table};
 
 use crate::app::App;
+use crate::rabbit::types::Binding;
+use crate::theme;
 
 /// Render the bindings browse table into `area`.
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
-    let header = Row::new(["Source", "Destination", "Type", "Routing key"])
-        .style(Style::default().add_modifier(Modifier::BOLD));
+    let header = Row::new(["Source", "Destination", "Type", "Routing key"]).style(
+        Style::default()
+            .fg(theme::BINDINGS)
+            .add_modifier(Modifier::BOLD),
+    );
 
+    let selected = app.bindings_table_state().selected();
     let rows: Vec<Row> = app
         .filtered_bindings()
         .iter()
-        .map(|binding| {
-            Row::new([
-                display_source(&binding.source),
-                binding.destination.clone(),
-                binding.destination_type.clone(),
-                binding.routing_key.clone(),
-            ])
-        })
+        .enumerate()
+        .map(|(index, binding)| row_for_binding(binding, Some(index) == selected))
         .collect();
 
     let widths = [
@@ -32,11 +33,46 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let table = Table::new(rows, widths)
         .header(header)
-        .block(Block::default().borders(Borders::ALL).title("Bindings"))
-        .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
-        .highlight_symbol("▶ ");
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(theme::BORDER))
+                .title(Span::styled(
+                    "Bindings",
+                    Style::default().fg(theme::BINDINGS),
+                ))
+                .style(Style::default().bg(theme::BASE)),
+        )
+        .row_highlight_style(Style::default().bg(theme::SELECTION))
+        .highlight_symbol(Span::styled("▸ ", Style::default().fg(theme::BINDINGS)));
 
     frame.render_stateful_widget(table, area, app.bindings_table_state());
+}
+
+fn row_for_binding(binding: &Binding, selected: bool) -> Row<'static> {
+    let is_default = binding.source.is_empty();
+    let source_style = if is_default {
+        Style::default()
+            .fg(theme::SUBTEXT)
+            .add_modifier(Modifier::ITALIC)
+    } else if selected {
+        Style::default()
+            .fg(theme::BRIGHT)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme::TEXT)
+    };
+    let type_style = if binding.destination_type == "queue" {
+        Style::default().fg(theme::INFO)
+    } else {
+        Style::default().fg(theme::TEXT)
+    };
+    Row::new([
+        Cell::from(display_source(&binding.source)).style(source_style),
+        Cell::from(binding.destination.clone()).style(Style::default().fg(theme::TEXT)),
+        Cell::from(binding.destination_type.clone()).style(type_style),
+        Cell::from(binding.routing_key.clone()).style(Style::default().fg(theme::KEY)),
+    ])
 }
 
 /// A binding from the default exchange has an empty source; show "(default)".
