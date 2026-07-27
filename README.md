@@ -4,24 +4,53 @@
 bindings; inspect details; create, bind, purge, and delete AMQP entities; publish
 messages; peek messages without consuming; and tail a queue in real time.
 
-## Requirements
+## Install
 
-- Rust 2024 toolchain
-- RabbitMQ with the management plugin enabled
-- Management API on `http://localhost:15672`
-- AMQP on `amqp://guest:guest@localhost:5672/%2f`
+Pick whichever fits you. All three give you the same `rmqtui` binary.
 
-Start the local broker:
+### 1. Prebuilt binary (no toolchain required)
+
+Downloads a ready-to-run binary for your platform and puts it on your `PATH`.
 
 ```bash
-docker compose up -d rabbitmq
+# macOS / Linux
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/dobadevv/rmqtui/releases/latest/download/rmqtui-installer.sh | sh
 ```
 
-Run the app with `cargo run`.
+```powershell
+# Windows (PowerShell)
+powershell -c "irm https://github.com/dobadevv/rmqtui/releases/latest/download/rmqtui-installer.ps1 | iex"
+```
 
-## Configuration
+Prefer to grab the archive yourself? Download it from the
+[Releases page](https://github.com/dobadevv/rmqtui/releases) — builds are provided
+for macOS (Apple Silicon & Intel), Linux (arm64 & x86_64), and Windows (x86_64).
 
-Flags and environment variables:
+### 2. From crates.io (requires a Rust toolchain)
+
+```bash
+cargo install rmqtui
+```
+
+### 3. From source
+
+```bash
+git clone https://github.com/dobadevv/rmqtui.git
+cd rmqtui
+cargo install --path .
+```
+
+## Connecting to your RabbitMQ
+
+`rmqtui` talks to two endpoints on your broker:
+
+- the **management HTTP API** (default port `15672`) for reading lists and overviews —
+  your RabbitMQ must have the [management plugin](https://www.rabbitmq.com/management.html)
+  enabled;
+- **AMQP** (default port `5672`) for actions such as publish, peek, tail, and
+  declare/bind/delete.
+
+Point `rmqtui` at your broker with flags or environment variables:
 
 ```text
 --mgmt-url    RMQTUI_MGMT_URL   default http://localhost:15672
@@ -31,7 +60,29 @@ Flags and environment variables:
 --password    RMQTUI_PASSWORD   default guest
 ```
 
-The default RabbitMQ vhost `/` is encoded as `%2f` in the AMQP URL.
+The management API authenticates with `--username` / `--password`; AMQP uses the
+credentials embedded in `--amqp-url`. Connecting to a remote broker looks like:
+
+```bash
+rmqtui \
+  --mgmt-url https://rabbit.example.com:15672 \
+  --amqp-url amqp://me:secret@rabbit.example.com:5672/%2f \
+  --username me \
+  --password secret
+```
+
+Or via environment variables (handy for keeping the password out of shell history):
+
+```bash
+export RMQTUI_MGMT_URL=https://rabbit.example.com:15672
+export RMQTUI_AMQP_URL=amqp://me:secret@rabbit.example.com:5672/%2f
+export RMQTUI_USERNAME=me
+export RMQTUI_PASSWORD=secret
+rmqtui
+```
+
+The default RabbitMQ vhost `/` is encoded as `%2f` in the AMQP URL. To target a named
+vhost, use its URL-encoded form in `--amqp-url` and set `--vhost` accordingly.
 
 ## Keys
 
@@ -62,7 +113,7 @@ q           quit
 - RabbitMQ queue depths are sampled by the management API and can lag.
 - Runtime diagnostics are appended to `rmqtui.log`; avoid `println!` while the TUI is active.
 
-## Verify
+## Development
 
 ```bash
 cargo fmt --all -- --check
@@ -71,4 +122,5 @@ cargo clippy -- -D warnings
 cargo test -- --ignored
 ```
 
-The ignored tests expect the local Docker RabbitMQ broker to be running.
+The ignored tests hit a live broker on `localhost:15672` / `localhost:5672`. A local
+one is provided via `docker compose up -d rabbitmq`.
