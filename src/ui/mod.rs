@@ -10,7 +10,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Paragraph, Tabs};
+use ratatui::widgets::{Block, Borders, Paragraph, Tabs};
 
 use crate::app::{App, ConnectionStatus};
 use crate::views::View;
@@ -23,7 +23,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let mut constraints: Vec<Constraint> = Vec::new();
     if show_tabs {
-        constraints.push(Constraint::Length(1));
+        constraints.push(Constraint::Length(3));
     }
     constraints.push(Constraint::Min(1));
     if show_filter {
@@ -54,6 +54,7 @@ fn draw_tabs(frame: &mut Frame, app: &App, area: Rect) {
     let tabs = Tabs::new(vec!["[1] Queues", "[2] Exchanges", "[3] Bindings"])
         .select(selected)
         .divider("│")
+        .block(Block::default().borders(Borders::ALL))
         .highlight_style(
             Style::default()
                 .add_modifier(Modifier::BOLD)
