@@ -175,6 +175,17 @@ pub fn accent(view: View) -> Color {
     }
 }
 
+/// Accent for a form's focused-field marker.
+pub fn form_accent(view: View) -> Color {
+    match view {
+        View::NewQueue => QUEUES,
+        View::NewExchange => EXCHANGES,
+        View::NewBinding => BINDINGS,
+        View::Publish => KEY,
+        _ => INFO,
+    }
+}
+
 /// Styled spans for the status bar. Pure so it unit-tests without a terminal.
 pub fn status_spans(app: &App) -> Vec<Span<'static>> {
     let mut spans = vec![
@@ -349,5 +360,13 @@ mod tests {
         let line = field_line("Name", Span::raw("orders"));
         assert_eq!(line.spans[0].style.fg, Some(LABEL));
         assert!(line.spans[0].style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn form_accent_maps_each_form() {
+        assert_eq!(form_accent(View::NewQueue), QUEUES);
+        assert_eq!(form_accent(View::NewExchange), EXCHANGES);
+        assert_eq!(form_accent(View::NewBinding), BINDINGS);
+        assert_eq!(form_accent(View::Publish), KEY);
     }
 }
