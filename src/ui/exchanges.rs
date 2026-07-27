@@ -1,27 +1,27 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, Borders, Row, Table};
+use ratatui::text::Span;
+use ratatui::widgets::{Block, Borders, Cell, Row, Table};
 
 use crate::app::App;
+use crate::rabbit::types::Exchange;
+use crate::theme;
 
 /// Render the exchanges browse table into `area`.
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
-    let header = Row::new(["Name", "Type", "Durable", "Auto-delete", "Internal"])
-        .style(Style::default().add_modifier(Modifier::BOLD));
+    let header = Row::new(["Name", "Type", "Durable", "Auto-delete", "Internal"]).style(
+        Style::default()
+            .fg(theme::EXCHANGES)
+            .add_modifier(Modifier::BOLD),
+    );
 
+    let selected = app.exchanges_table_state().selected();
     let rows: Vec<Row> = app
         .filtered_exchanges()
         .iter()
-        .map(|exchange| {
-            Row::new([
-                display_name(&exchange.name),
-                exchange.kind.clone(),
-                yes_no(exchange.durable),
-                yes_no(exchange.auto_delete),
-                yes_no(exchange.internal),
-            ])
-        })
+        .enumerate()
+        .map(|(index, exchange)| row_for_exchange(exchange, Some(index) == selected))
         .collect();
 
     let widths = [
@@ -34,11 +34,37 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let table = Table::new(rows, widths)
         .header(header)
-        .block(Block::default().borders(Borders::ALL).title("Exchanges"))
-        .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
-        .highlight_symbol("▶ ");
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(theme::BORDER))
+                .title(Span::styled(
+                    "Exchanges",
+                    Style::default().fg(theme::EXCHANGES),
+                ))
+                .style(Style::default().bg(theme::BASE)),
+        )
+        .row_highlight_style(Style::default().bg(theme::SELECTION))
+        .highlight_symbol(Span::styled("▸ ", Style::default().fg(theme::EXCHANGES)));
 
     frame.render_stateful_widget(table, area, app.exchanges_table_state());
+}
+
+fn row_for_exchange(exchange: &Exchange, selected: bool) -> Row<'static> {
+    let name_style = if selected {
+        Style::default()
+            .fg(theme::BRIGHT)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme::TEXT)
+    };
+    Row::new([
+        Cell::from(display_name(&exchange.name)).style(name_style),
+        Cell::from(exchange.kind.clone()).style(theme::exchange_type_style(&exchange.kind)),
+        Cell::from(yes_no(exchange.durable)).style(theme::durable_style(exchange.durable)),
+        Cell::from(yes_no(exchange.auto_delete)).style(theme::flag_style(exchange.auto_delete)),
+        Cell::from(yes_no(exchange.internal)).style(theme::flag_style(exchange.internal)),
+    ])
 }
 
 /// The default exchange has an empty name; show it as "(default)".

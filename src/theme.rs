@@ -24,6 +24,8 @@ pub const BINDINGS: Color = Color::Rgb(148, 226, 213);
 pub const SELECTION: Color = Color::Rgb(69, 71, 90);
 pub const BRIGHT: Color = Color::Rgb(245, 224, 220);
 pub const COUNT: Color = Color::Rgb(250, 179, 135);
+pub const MAROON: Color = Color::Rgb(235, 160, 172);
+pub const KEY: Color = Color::Rgb(249, 226, 175);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CountKind {
@@ -53,6 +55,28 @@ pub fn state_style(state: &str) -> Style {
     } else {
         Style::default().fg(DIM)
     }
+}
+
+/// Exchange type coloring.
+pub fn exchange_type_style(kind: &str) -> Style {
+    let color = match kind {
+        "direct" => QUEUES,
+        "fanout" => COUNT,
+        "topic" => OK,
+        "headers" => KEY,
+        _ => TEXT,
+    };
+    Style::default().fg(color)
+}
+
+/// Durable flag: yes→OK, no→MAROON.
+pub fn durable_style(durable: bool) -> Style {
+    Style::default().fg(if durable { OK } else { MAROON })
+}
+
+/// Non-durable boolean flags (auto-delete, internal): yes→OK, no→DIM.
+pub fn flag_style(value: bool) -> Style {
+    Style::default().fg(if value { OK } else { DIM })
 }
 
 /// Accent color for a view: browse views map to their entity color; every other
@@ -191,5 +215,22 @@ mod tests {
     fn state_style_greens_running_and_dims_others() {
         assert_eq!(state_style("running"), Style::default().fg(OK));
         assert_eq!(state_style("idle"), Style::default().fg(DIM));
+    }
+
+    #[test]
+    fn exchange_type_style_maps_kinds() {
+        assert_eq!(exchange_type_style("direct"), Style::default().fg(QUEUES));
+        assert_eq!(exchange_type_style("fanout"), Style::default().fg(COUNT));
+        assert_eq!(exchange_type_style("topic"), Style::default().fg(OK));
+        assert_eq!(exchange_type_style("headers"), Style::default().fg(KEY));
+        assert_eq!(exchange_type_style("weird"), Style::default().fg(TEXT));
+    }
+
+    #[test]
+    fn durable_and_flag_styles() {
+        assert_eq!(durable_style(true), Style::default().fg(OK));
+        assert_eq!(durable_style(false), Style::default().fg(MAROON));
+        assert_eq!(flag_style(true), Style::default().fg(OK));
+        assert_eq!(flag_style(false), Style::default().fg(DIM));
     }
 }
