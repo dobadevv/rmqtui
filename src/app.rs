@@ -318,7 +318,6 @@ impl App {
             KeyCode::Enter => self.open_detail(),
             KeyCode::Char('r') => self.request_refresh(),
             KeyCode::Char('n') => self.open_new_for_current_view(),
-            KeyCode::Char('b') => self.open_new_binding(),
             KeyCode::Char('d') => self.confirm_delete_selected(),
             KeyCode::Char('p') => self.confirm_purge_selected(),
             KeyCode::Char('P') => self.open_publish(),
@@ -765,6 +764,7 @@ impl App {
                 ]));
                 self.view = View::NewExchange;
             }
+            View::Bindings => self.open_new_binding(),
             _ => {}
         }
     }
@@ -1751,9 +1751,10 @@ mod tests {
     }
 
     #[test]
-    fn b_opens_the_new_binding_form() {
+    fn n_opens_the_new_binding_form_from_the_bindings_view() {
         let mut app = test_app();
-        app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('3')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
         assert_eq!(app.view(), View::NewBinding);
         assert_eq!(app.form().map(|f| f.fields().len()), Some(3));
     }
@@ -1761,7 +1762,8 @@ mod tests {
     #[test]
     fn cancelling_the_binding_form_returns_to_bindings() {
         let mut app = test_app();
-        app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('3')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         assert_eq!(app.view(), View::Bindings);
     }
@@ -1769,7 +1771,8 @@ mod tests {
     #[test]
     fn submitting_a_binding_without_a_source_keeps_the_form_open() {
         let mut app = test_app();
-        app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('3')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.view(), View::NewBinding);
         assert_eq!(

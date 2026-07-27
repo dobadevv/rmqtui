@@ -22,7 +22,7 @@ pub fn draw(frame: &mut Frame, _app: &App, area: Rect) {
         Line::from("  Enter  details"),
         Line::from(""),
         Line::from("Manage"),
-        Line::from("  n      new queue or exchange  b      new binding"),
+        Line::from("  n      new queue, exchange, or binding (active browse view)"),
         Line::from("  d      delete selected        p      purge selected queue"),
         Line::from(""),
         Line::from("Messages"),

@@ -42,8 +42,7 @@ j / k       move selection
 r           refresh
 /           filter current table
 Enter       open detail
-n           create queue or exchange from the active browse view
-b           create binding
+n           create queue, exchange, or binding from the active browse view
 d           delete selected queue or exchange after typed confirmation
 p           purge selected queue after typed confirmation
 P           publish
