@@ -35,6 +35,17 @@ impl View {
         }
     }
 
+    /// Index of this view in the top tab strip, or `None` if the view has no
+    /// tab (only the three browse views appear in the strip).
+    pub fn tab_index(&self) -> Option<usize> {
+        match self {
+            View::Queues => Some(0),
+            View::Exchanges => Some(1),
+            View::Bindings => Some(2),
+            _ => None,
+        }
+    }
+
     /// The next browse view, for `Tab` cycling. Detail is not part of the
     /// cycle, but maps back to Queues if reached directly.
     pub fn next(&self) -> View {
@@ -104,6 +115,23 @@ mod tests {
     fn tab_cycle_skips_message_views() {
         assert_eq!(View::Peek.next(), View::Queues);
         assert_eq!(View::Tail.next(), View::Queues);
+    }
+
+    #[test]
+    fn tab_index_maps_browse_views_in_order() {
+        assert_eq!(View::Queues.tab_index(), Some(0));
+        assert_eq!(View::Exchanges.tab_index(), Some(1));
+        assert_eq!(View::Bindings.tab_index(), Some(2));
+    }
+
+    #[test]
+    fn tab_index_is_none_for_non_browse_views() {
+        assert_eq!(View::Detail.tab_index(), None);
+        assert_eq!(View::NewQueue.tab_index(), None);
+        assert_eq!(View::Publish.tab_index(), None);
+        assert_eq!(View::Peek.tab_index(), None);
+        assert_eq!(View::Tail.tab_index(), None);
+        assert_eq!(View::Help.tab_index(), None);
     }
 
     #[test]
