@@ -21,6 +21,39 @@ pub const INFO: Color = Color::Rgb(137, 220, 235);
 pub const QUEUES: Color = Color::Rgb(137, 180, 250);
 pub const EXCHANGES: Color = Color::Rgb(203, 166, 247);
 pub const BINDINGS: Color = Color::Rgb(148, 226, 213);
+pub const SELECTION: Color = Color::Rgb(69, 71, 90);
+pub const BRIGHT: Color = Color::Rgb(245, 224, 220);
+pub const COUNT: Color = Color::Rgb(250, 179, 135);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountKind {
+    Ready,
+    Unacked,
+    Consumers,
+}
+
+/// Count coloring: zero is DIM; otherwise Ready→COUNT, Consumers→OK,
+/// Unacked→ERROR.
+pub fn count_style(value: u64, kind: CountKind) -> Style {
+    if value == 0 {
+        return Style::default().fg(DIM);
+    }
+    let color = match kind {
+        CountKind::Ready => COUNT,
+        CountKind::Consumers => OK,
+        CountKind::Unacked => ERROR,
+    };
+    Style::default().fg(color)
+}
+
+/// Queue state coloring: "running" is OK, anything else is DIM.
+pub fn state_style(state: &str) -> Style {
+    if state == "running" {
+        Style::default().fg(OK)
+    } else {
+        Style::default().fg(DIM)
+    }
+}
 
 /// Accent color for a view: browse views map to their entity color; every other
 /// view uses INFO as a neutral chrome accent.
@@ -138,5 +171,25 @@ mod tests {
             .collect();
         assert!(text.contains("boom"), "got: {text}");
         assert!(text.contains('✗'), "got: {text}");
+    }
+
+    #[test]
+    fn count_style_dims_zero_and_colors_by_kind() {
+        assert_eq!(count_style(0, CountKind::Ready), Style::default().fg(DIM));
+        assert_eq!(count_style(3, CountKind::Ready), Style::default().fg(COUNT));
+        assert_eq!(
+            count_style(3, CountKind::Consumers),
+            Style::default().fg(OK)
+        );
+        assert_eq!(
+            count_style(3, CountKind::Unacked),
+            Style::default().fg(ERROR)
+        );
+    }
+
+    #[test]
+    fn state_style_greens_running_and_dims_others() {
+        assert_eq!(state_style("running"), Style::default().fg(OK));
+        assert_eq!(state_style("idle"), Style::default().fg(DIM));
     }
 }

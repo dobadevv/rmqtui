@@ -1,28 +1,28 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, Borders, Row, Table};
+use ratatui::text::Span;
+use ratatui::widgets::{Block, Borders, Cell, Row, Table};
 
 use crate::app::App;
+use crate::rabbit::types::Queue;
+use crate::theme::{self, CountKind};
 
 /// Render the queues browse table into `area`. Depths are broker-sampled and may
 /// lag (G6), so columns are labelled plainly, without "live" or "exact" claims.
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
-    let header = Row::new(["Name", "Ready", "Unacked", "Consumers", "State"])
-        .style(Style::default().add_modifier(Modifier::BOLD));
+    let header = Row::new(["Name", "Ready", "Unacked", "Consumers", "State"]).style(
+        Style::default()
+            .fg(theme::QUEUES)
+            .add_modifier(Modifier::BOLD),
+    );
 
+    let selected = app.queues_table_state().selected();
     let rows: Vec<Row> = app
         .filtered_queues()
         .iter()
-        .map(|queue| {
-            Row::new([
-                queue.name.clone(),
-                queue.messages_ready.to_string(),
-                queue.messages_unacknowledged.to_string(),
-                queue.consumers.to_string(),
-                queue.state.clone(),
-            ])
-        })
+        .enumerate()
+        .map(|(index, queue)| row_for_queue(queue, Some(index) == selected))
         .collect();
 
     let widths = [
@@ -35,11 +35,41 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let table = Table::new(rows, widths)
         .header(header)
-        .block(Block::default().borders(Borders::ALL).title("Queues"))
-        .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
-        .highlight_symbol("▶ ");
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(theme::BORDER))
+                .title(Span::styled("Queues", Style::default().fg(theme::QUEUES)))
+                .style(Style::default().bg(theme::BASE)),
+        )
+        .row_highlight_style(Style::default().bg(theme::SELECTION))
+        .highlight_symbol(Span::styled("▸ ", Style::default().fg(theme::QUEUES)));
 
     frame.render_stateful_widget(table, area, app.queues_table_state());
+}
+
+/// Build one queue row with semantic cell colors. The selected row's background
+/// comes from `row_highlight_style`; only its name needs a distinct foreground.
+fn row_for_queue(queue: &Queue, selected: bool) -> Row<'static> {
+    let name_style = if selected {
+        Style::default()
+            .fg(theme::BRIGHT)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme::TEXT)
+    };
+    Row::new([
+        Cell::from(queue.name.clone()).style(name_style),
+        Cell::from(queue.messages_ready.to_string())
+            .style(theme::count_style(queue.messages_ready, CountKind::Ready)),
+        Cell::from(queue.messages_unacknowledged.to_string()).style(theme::count_style(
+            queue.messages_unacknowledged,
+            CountKind::Unacked,
+        )),
+        Cell::from(queue.consumers.to_string())
+            .style(theme::count_style(queue.consumers, CountKind::Consumers)),
+        Cell::from(queue.state.clone()).style(theme::state_style(&queue.state)),
+    ])
 }
 
 #[cfg(test)]
