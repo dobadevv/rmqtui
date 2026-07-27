@@ -6,6 +6,7 @@ use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table};
 
 use crate::app::App;
 use crate::rabbit::types::Message;
+use crate::theme;
 use crate::views::View;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -25,10 +26,15 @@ fn draw_list(frame: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .enumerate()
         .map(|(index, message)| {
+            let state_style = if message.redelivered {
+                Style::default().fg(theme::COUNT)
+            } else {
+                Style::default().fg(theme::DIM)
+            };
             Row::new([
                 Cell::from((index + 1).to_string()),
                 Cell::from(message.routing_key.clone()),
-                Cell::from(redelivered_label(message)),
+                Cell::from(redelivered_label(message)).style(state_style),
             ])
         })
         .collect();
@@ -41,11 +47,21 @@ fn draw_list(frame: &mut Frame, app: &mut App, area: Rect) {
         ],
     )
     .header(
-        Row::new(["#", "Routing key", "State"])
-            .style(Style::default().add_modifier(Modifier::BOLD)),
+        Row::new(["#", "Routing key", "State"]).style(
+            Style::default()
+                .fg(theme::INFO)
+                .add_modifier(Modifier::BOLD),
+        ),
     )
-    .block(Block::default().borders(Borders::ALL).title(title))
-    .highlight_symbol("> ");
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(theme::BORDER))
+            .title(Span::styled(title, Style::default().fg(theme::INFO)))
+            .style(Style::default().bg(theme::BASE)),
+    )
+    .row_highlight_style(Style::default().bg(theme::SELECTION))
+    .highlight_symbol(Span::styled("▸ ", Style::default().fg(theme::INFO)));
     frame.render_stateful_widget(table, area, app.messages_table_state_mut());
 }
 
@@ -73,14 +89,17 @@ fn message_lines(message: &Message) -> Vec<Line<'static>> {
         section("Headers"),
     ];
     if message.headers.is_empty() {
-        lines.push(Line::from("  (none)"));
+        lines.push(Line::from(Span::styled(
+            "  (none)",
+            Style::default().fg(theme::DIM),
+        )));
     } else {
-        lines.extend(
-            message
-                .headers
-                .iter()
-                .map(|(key, value)| Line::from(format!("  {key}: {value}"))),
-        );
+        lines.extend(message.headers.iter().map(|(key, value)| {
+            Line::from(vec![
+                Span::styled(format!("  {key}: "), Style::default().fg(theme::INFO)),
+                Span::styled(value.clone(), Style::default().fg(theme::TEXT)),
+            ])
+        }));
     }
     lines.push(Line::from(""));
     lines.push(section("Body"));
@@ -104,20 +123,11 @@ fn tail_title(app: &App) -> String {
 }
 
 fn field(label: &str, value: String) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(
-            format!("{label}: "),
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
-        Span::raw(value),
-    ])
+    theme::field_line(label, Span::styled(value, Style::default().fg(theme::TEXT)))
 }
 
 fn section(title: &str) -> Line<'static> {
-    Line::from(Span::styled(
-        title.to_string(),
-        Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-    ))
+    theme::section_line(title)
 }
 
 fn redelivered_label(message: &Message) -> String {
