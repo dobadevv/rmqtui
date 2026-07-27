@@ -24,6 +24,12 @@ pub enum ConnectionStatus {
     Disconnected(String), // human-readable reason
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusKind {
+    Success,
+    Error,
+}
+
 /// A snapshot of the row the Detail view is showing. Snapshotting keeps the
 /// pane stable across periodic refreshes of the browse tables.
 #[derive(Debug, Clone)]
@@ -97,6 +103,7 @@ pub struct App {
     view: View,
     connection: ConnectionStatus,
     status_message: Option<String>,
+    status_kind: Option<StatusKind>,
     should_quit: bool,
     queues: Vec<Queue>,
     queues_table: TableState,
@@ -126,6 +133,7 @@ impl App {
             view: View::Queues,
             connection: ConnectionStatus::Connecting,
             status_message: None,
+            status_kind: None,
             should_quit: false,
             queues: Vec::new(),
             queues_table: TableState::default(),
@@ -166,6 +174,11 @@ impl App {
 
     pub fn status_message(&self) -> Option<&str> {
         self.status_message.as_deref()
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn status_kind(&self) -> Option<StatusKind> {
+        self.status_kind
     }
 
     pub fn should_quit(&self) -> bool {
@@ -364,6 +377,7 @@ impl App {
                 self.messages = messages.into();
                 clamp_in(&mut self.messages_table, self.messages.len());
                 self.status_message = Some(format!("peeked {} messages", self.messages.len()));
+                self.status_kind = Some(StatusKind::Success);
                 self.view = View::Peek;
             }
             Action::Delivery(message) => {
@@ -378,9 +392,13 @@ impl App {
             }
             Action::Success(message) => {
                 self.status_message = Some(message);
+                self.status_kind = Some(StatusKind::Success);
                 self.request_refresh();
             }
-            Action::Error(message) => self.status_message = Some(message),
+            Action::Error(message) => {
+                self.status_message = Some(message);
+                self.status_kind = Some(StatusKind::Error);
+            }
         }
     }
 
@@ -1366,6 +1384,21 @@ mod tests {
         let mut app = test_app();
         app.handle_action(Action::Error("boom".into()));
         assert_eq!(app.status_message(), Some("boom"));
+    }
+
+    #[test]
+    fn error_action_marks_status_kind_error() {
+        let mut app = test_app();
+        app.handle_action(Action::Error("boom".into()));
+        assert_eq!(app.status_kind(), Some(StatusKind::Error));
+        assert_eq!(app.status_message(), Some("boom"));
+    }
+
+    #[tokio::test]
+    async fn success_action_marks_status_kind_success() {
+        let mut app = test_app();
+        app.handle_action(Action::Success("done".into()));
+        assert_eq!(app.status_kind(), Some(StatusKind::Success));
     }
 
     #[tokio::test]
