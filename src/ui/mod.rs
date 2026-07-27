@@ -8,9 +8,9 @@ mod queues;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Paragraph, Tabs};
 
 use crate::app::{App, ConnectionStatus};
 use crate::views::View;
@@ -18,26 +18,48 @@ use crate::views::View;
 /// Draw the whole screen: the current body view, filter line, and status bar.
 /// Called every frame from the loop; must never `.await` or block (PLAN.md §4.2).
 pub fn draw(frame: &mut Frame, app: &mut App) {
+    let show_tabs = app.view().tab_index().is_some();
     let show_filter = app.is_filtering() || !app.filter_value().is_empty();
-    let areas = if show_filter {
-        Layout::vertical([
-            Constraint::Min(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .split(frame.area())
-    } else {
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(frame.area())
-    };
 
-    draw_body(frame, app, areas[0]);
-
-    if show_filter {
-        draw_filter(frame, app, areas[1]);
-        draw_status(frame, app, areas[2]);
-    } else {
-        draw_status(frame, app, areas[1]);
+    let mut constraints: Vec<Constraint> = Vec::new();
+    if show_tabs {
+        constraints.push(Constraint::Length(1));
     }
+    constraints.push(Constraint::Min(1));
+    if show_filter {
+        constraints.push(Constraint::Length(1));
+    }
+    constraints.push(Constraint::Length(1));
+
+    let areas = Layout::vertical(constraints).split(frame.area());
+
+    let mut next = 0;
+    if show_tabs {
+        draw_tabs(frame, app, areas[next]);
+        next += 1;
+    }
+    draw_body(frame, app, areas[next]);
+    next += 1;
+    if show_filter {
+        draw_filter(frame, app, areas[next]);
+        next += 1;
+    }
+    draw_status(frame, app, areas[next]);
+}
+
+/// Render the top tab strip for the browse views. Only called when the current
+/// view has a `tab_index`; the selected tab is highlighted bold + reversed.
+fn draw_tabs(frame: &mut Frame, app: &App, area: Rect) {
+    let selected = app.view().tab_index().unwrap_or(0);
+    let tabs = Tabs::new(vec!["[1] Queues", "[2] Exchanges", "[3] Bindings"])
+        .select(selected)
+        .divider("│")
+        .highlight_style(
+            Style::default()
+                .add_modifier(Modifier::BOLD)
+                .add_modifier(Modifier::REVERSED),
+        );
+    frame.render_widget(tabs, area);
 }
 
 fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -121,6 +143,41 @@ mod tests {
         let app = app_with(ConnectionStatus::Disconnected("connection refused".into()));
         let line = status_line(&app);
         assert!(line.contains("connection refused"), "got: {line}");
+    }
+
+    #[test]
+    fn browse_view_renders_the_tab_strip() {
+        let mut app = app_with(ConnectionStatus::Connected("4.0.5".into()));
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal =
+            ratatui::Terminal::new(backend).expect("test terminal should initialize");
+
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .expect("queues view should render");
+
+        let rendered = format!("{:?}", terminal.backend().buffer());
+        assert!(rendered.contains("[1] Queues"), "got: {rendered}");
+        assert!(rendered.contains("[2] Exchanges"), "got: {rendered}");
+        assert!(rendered.contains("[3] Bindings"), "got: {rendered}");
+    }
+
+    #[test]
+    fn help_view_has_no_tab_strip() {
+        let mut app = app_with(ConnectionStatus::Connected("4.0.5".into()));
+        app.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char('?'),
+        ));
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal =
+            ratatui::Terminal::new(backend).expect("test terminal should initialize");
+
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .expect("help view should render");
+
+        let rendered = format!("{:?}", terminal.backend().buffer());
+        assert!(!rendered.contains("[1] Queues"), "got: {rendered}");
     }
 
     #[test]
