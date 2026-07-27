@@ -1,0 +1,142 @@
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
+
+use crate::app::{App, ConnectionStatus, StatusKind};
+use crate::views::View;
+
+// Chrome
+pub const BASE: Color = Color::Rgb(30, 30, 46);
+pub const MANTLE: Color = Color::Rgb(24, 24, 37);
+pub const CRUST: Color = Color::Rgb(17, 17, 27);
+pub const TEXT: Color = Color::Rgb(205, 214, 244);
+pub const SUBTEXT: Color = Color::Rgb(166, 173, 200);
+pub const DIM: Color = Color::Rgb(108, 112, 134);
+pub const BORDER: Color = Color::Rgb(88, 91, 112);
+pub const SURFACE0: Color = Color::Rgb(49, 50, 68);
+
+// Semantic (subset used by the chrome)
+pub const OK: Color = Color::Rgb(166, 227, 161);
+pub const ERROR: Color = Color::Rgb(243, 139, 168);
+pub const INFO: Color = Color::Rgb(137, 220, 235);
+pub const QUEUES: Color = Color::Rgb(137, 180, 250);
+pub const EXCHANGES: Color = Color::Rgb(203, 166, 247);
+pub const BINDINGS: Color = Color::Rgb(148, 226, 213);
+
+/// Accent color for a view: browse views map to their entity color; every other
+/// view uses INFO as a neutral chrome accent.
+pub fn accent(view: View) -> Color {
+    match view {
+        View::Queues => QUEUES,
+        View::Exchanges => EXCHANGES,
+        View::Bindings => BINDINGS,
+        _ => INFO,
+    }
+}
+
+/// Styled spans for the status bar. Pure so it unit-tests without a terminal.
+pub fn status_spans(app: &App) -> Vec<Span<'static>> {
+    let mut spans = vec![
+        Span::styled(
+            format!(" {} ", app.view().title()),
+            Style::default()
+                .bg(accent(app.view()))
+                .fg(CRUST)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+    ];
+
+    match app.connection() {
+        ConnectionStatus::Connecting => {
+            spans.push(Span::styled("connecting…", Style::default().fg(SUBTEXT)));
+        }
+        ConnectionStatus::Connected(version) => {
+            spans.push(Span::styled(
+                format!("● connected · RabbitMQ {version}"),
+                Style::default().fg(OK),
+            ));
+        }
+        ConnectionStatus::Disconnected(reason) => {
+            spans.push(Span::styled(
+                format!("✗ disconnected · {reason}"),
+                Style::default().fg(ERROR),
+            ));
+        }
+    }
+
+    if let Some(message) = app.status_message()
+        && !message.is_empty()
+    {
+        spans.push(Span::raw("  "));
+        match app.status_kind() {
+            Some(StatusKind::Error) => {
+                spans.push(Span::styled(
+                    " ✗ error ",
+                    Style::default()
+                        .bg(ERROR)
+                        .fg(CRUST)
+                        .add_modifier(Modifier::BOLD),
+                ));
+                spans.push(Span::styled(
+                    format!(" {message}"),
+                    Style::default().fg(ERROR),
+                ));
+            }
+            _ => {
+                spans.push(Span::styled(message.to_string(), Style::default().fg(OK)));
+            }
+        }
+    }
+
+    spans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::action::Action;
+    use crate::app::App;
+    use crate::rabbit::mgmt::MgmtClient;
+    use crate::views::View;
+    use tokio::sync::mpsc;
+
+    fn app() -> App {
+        let mgmt = MgmtClient::new("http://localhost:15672", "/", "guest", "guest");
+        let (tx, _rx) = mpsc::channel(16);
+        App::new(mgmt, tx)
+    }
+
+    #[test]
+    fn accent_maps_browse_views_to_their_color() {
+        assert_eq!(accent(View::Queues), QUEUES);
+        assert_eq!(accent(View::Exchanges), EXCHANGES);
+        assert_eq!(accent(View::Bindings), BINDINGS);
+        assert_eq!(accent(View::Help), INFO);
+    }
+
+    #[test]
+    fn status_spans_shows_connected_version_in_ok() {
+        let mut app = app();
+        app.handle_action(Action::Connected {
+            version: "4.0.5".into(),
+        });
+        let text: String = status_spans(&app)
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(text.contains("connected"), "got: {text}");
+        assert!(text.contains("4.0.5"), "got: {text}");
+    }
+
+    #[test]
+    fn status_spans_marks_error_message() {
+        let mut app = app();
+        app.handle_action(Action::Error("boom".into()));
+        let text: String = status_spans(&app)
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(text.contains("boom"), "got: {text}");
+        assert!(text.contains('✗'), "got: {text}");
+    }
+}

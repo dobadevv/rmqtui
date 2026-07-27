@@ -4,6 +4,7 @@ mod cli;
 mod input;
 mod log;
 mod rabbit;
+mod theme;
 mod ui;
 mod views;
 

@@ -176,7 +176,6 @@ impl App {
         self.status_message.as_deref()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn status_kind(&self) -> Option<StatusKind> {
         self.status_kind
     }

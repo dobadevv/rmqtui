@@ -8,11 +8,12 @@ mod queues;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Paragraph, Tabs};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Paragraph};
 
-use crate::app::{App, ConnectionStatus};
+use crate::app::App;
+use crate::theme;
 use crate::views::View;
 
 /// Draw the whole screen: the current body view, filter line, and status bar.
@@ -33,6 +34,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let areas = Layout::vertical(constraints).split(frame.area());
 
+    frame.render_widget(
+        Block::default().style(Style::default().bg(theme::BASE)),
+        frame.area(),
+    );
+
     let mut next = 0;
     if show_tabs {
         draw_tabs(frame, app, areas[next]);
@@ -47,20 +53,44 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_status(frame, app, areas[next]);
 }
 
-/// Render the top tab strip for the browse views. Only called when the current
-/// view has a `tab_index`; the selected tab is highlighted bold + reversed.
 fn draw_tabs(frame: &mut Frame, app: &App, area: Rect) {
     let selected = app.view().tab_index().unwrap_or(0);
-    let tabs = Tabs::new(vec!["[1] Queues", "[2] Exchanges", "[3] Bindings"])
-        .select(selected)
-        .divider("│")
-        .block(Block::default().borders(Borders::ALL))
-        .highlight_style(
-            Style::default()
-                .add_modifier(Modifier::BOLD)
-                .add_modifier(Modifier::REVERSED),
-        );
-    frame.render_widget(tabs, area);
+    let tabs = [
+        ("1", "Queues", theme::QUEUES),
+        ("2", "Exchanges", theme::EXCHANGES),
+        ("3", "Bindings", theme::BINDINGS),
+    ];
+
+    let mut spans: Vec<Span> = Vec::new();
+    for (index, (number, name, accent)) in tabs.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::styled(" │ ", Style::default().fg(theme::DIM)));
+        }
+        if index == selected {
+            spans.push(Span::styled(
+                format!(" [{number}] {name} "),
+                Style::default()
+                    .bg(*accent)
+                    .fg(theme::CRUST)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        } else {
+            spans.push(Span::styled(
+                format!("[{number}]"),
+                Style::default().fg(*accent),
+            ));
+            spans.push(Span::styled(
+                format!(" {name}"),
+                Style::default().fg(theme::SUBTEXT),
+            ));
+        }
+    }
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(theme::BORDER))
+        .style(Style::default().bg(theme::BASE));
+    frame.render_widget(Paragraph::new(Line::from(spans)).block(block), area);
 }
 
 fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -79,42 +109,39 @@ fn draw_body(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_filter(frame: &mut Frame, app: &App, area: Rect) {
-    let text = if app.is_filtering() {
-        format!("/{}", app.filter_value())
+    let accent = theme::accent(app.view());
+    let line = if app.is_filtering() {
+        Line::from(vec![
+            Span::styled("/", Style::default().fg(accent)),
+            Span::styled(
+                app.filter_value().to_string(),
+                Style::default().fg(theme::TEXT),
+            ),
+        ])
     } else {
-        format!("filter: {}  (/ edit · Esc clear)", app.filter_value())
+        Line::from(vec![
+            Span::styled("filter: ", Style::default().fg(theme::DIM)),
+            Span::styled(
+                app.filter_value().to_string(),
+                Style::default().fg(theme::TEXT),
+            ),
+            Span::styled("  (/ edit · Esc clear)", Style::default().fg(theme::DIM)),
+        ])
     };
-    let filter =
-        Paragraph::new(Line::from(text)).style(Style::default().bg(Color::Blue).fg(Color::White));
-    frame.render_widget(filter, area);
+    frame.render_widget(
+        Paragraph::new(line).style(Style::default().bg(theme::SURFACE0)),
+        area,
+    );
 }
 
 fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
-    let status = Paragraph::new(Line::from(status_line(app)))
-        .style(Style::default().bg(Color::DarkGray).fg(Color::White));
+    let status = Paragraph::new(Line::from(theme::status_spans(app)))
+        .style(Style::default().bg(theme::MANTLE));
     frame.render_widget(status, area);
-}
-
-/// Build the status-bar text: current view, connection state, and any last
-/// success/error message. Pure so it can be unit-tested without a terminal.
-fn status_line(app: &App) -> String {
-    let connection = match app.connection() {
-        ConnectionStatus::Connecting => "connecting…".to_string(),
-        ConnectionStatus::Connected(version) => format!("connected · RabbitMQ {version}"),
-        ConnectionStatus::Disconnected(reason) => format!("disconnected · {reason}"),
-    };
-    let mut line = format!(" {} │ {} ", app.view().title(), connection);
-    if let Some(message) = app.status_message()
-        && !message.is_empty()
-    {
-        line.push_str(&format!("│ {message} "));
-    }
-    line
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::app::{App, ConnectionStatus};
     use crate::rabbit::mgmt::MgmtClient;
     use tokio::sync::mpsc;
@@ -134,7 +161,10 @@ mod tests {
     #[test]
     fn shows_view_and_connected_version() {
         let app = app_with(ConnectionStatus::Connected("4.0.5".into()));
-        let line = status_line(&app);
+        let line: String = crate::theme::status_spans(&app)
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
         assert!(line.contains("Queues"), "got: {line}");
         assert!(line.contains("4.0.5"), "got: {line}");
     }
@@ -142,7 +172,10 @@ mod tests {
     #[test]
     fn shows_disconnected_reason() {
         let app = app_with(ConnectionStatus::Disconnected("connection refused".into()));
-        let line = status_line(&app);
+        let line: String = crate::theme::status_spans(&app)
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
         assert!(line.contains("connection refused"), "got: {line}");
     }
 
