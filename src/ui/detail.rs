@@ -17,10 +17,16 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
         None => vec![Line::from("no selection")],
     };
     let paragraph = Paragraph::new(lines)
+        .style(Style::default().fg(theme::TEXT).bg(theme::BASE))
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(detail_title(app.detail())),
+                .border_style(Style::default().fg(theme::BORDER))
+                .title(Span::styled(
+                    detail_title(app.detail()),
+                    Style::default().fg(theme::INFO),
+                ))
+                .style(Style::default().fg(theme::TEXT).bg(theme::BASE)),
         )
         .scroll((app.detail_scroll(), 0));
     frame.render_widget(paragraph, area);
@@ -282,5 +288,26 @@ mod tests {
         );
         assert!(text.contains("events"), "missing binding source: {text}");
         assert!(text.contains("order.*"), "missing routing key: {text}");
+    }
+
+    #[test]
+    fn detail_uses_theme_for_fallback_text_and_chrome() {
+        let mgmt = MgmtClient::new("http://localhost:15672", "/", "guest", "guest");
+        let (tx, _rx) = mpsc::channel(16);
+        let app = App::new(mgmt, tx);
+        let mut terminal =
+            Terminal::new(TestBackend::new(80, 24)).expect("test terminal should initialize");
+
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                super::draw(frame, &app, area);
+            })
+            .expect("detail should render");
+
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 0)].fg, crate::theme::BORDER);
+        assert_eq!(buffer[(1, 1)].fg, crate::theme::TEXT);
+        assert_eq!(buffer[(1, 1)].bg, crate::theme::BASE);
     }
 }

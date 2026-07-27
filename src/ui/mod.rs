@@ -35,7 +35,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let areas = Layout::vertical(constraints).split(frame.area());
 
     frame.render_widget(
-        Block::default().style(Style::default().bg(theme::BASE)),
+        Block::default().style(Style::default().fg(theme::TEXT).bg(theme::BASE)),
         frame.area(),
     );
 
@@ -197,6 +197,42 @@ mod tests {
     }
 
     #[test]
+    fn browse_view_uses_theme_background_and_text_foreground() {
+        let mut app = app_with(ConnectionStatus::Connected("4.0.5".into()));
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal =
+            ratatui::Terminal::new(backend).expect("test terminal should initialize");
+
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .expect("queues view should render");
+
+        let empty_body_cell = &terminal.backend().buffer()[(10, 10)];
+        assert_eq!(empty_body_cell.bg, crate::theme::BASE);
+        assert_eq!(empty_body_cell.fg, crate::theme::TEXT);
+    }
+
+    #[test]
+    fn queue_form_uses_theme_focus_colors() {
+        let mut app = app_with(ConnectionStatus::Connected("4.0.5".into()));
+        app.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char('n'),
+        ));
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal =
+            ratatui::Terminal::new(backend).expect("test terminal should initialize");
+
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .expect("queue form should render");
+
+        let focused_marker = &terminal.backend().buffer()[(1, 1)];
+        assert_eq!(focused_marker.symbol(), "▸");
+        assert_eq!(focused_marker.fg, crate::theme::QUEUES);
+        assert_eq!(focused_marker.bg, crate::theme::SURFACE0);
+    }
+
+    #[test]
     fn help_view_has_no_tab_strip() {
         let mut app = app_with(ConnectionStatus::Connected("4.0.5".into()));
         app.handle_key(crossterm::event::KeyEvent::from(
@@ -236,5 +272,10 @@ mod tests {
         assert!(rendered.contains("m"), "got: {rendered}");
         assert!(rendered.contains("t"), "got: {rendered}");
         assert!(rendered.contains("Esc"), "got: {rendered}");
+        let quit_key = &terminal.backend().buffer()[(3, 21)];
+        assert_eq!(quit_key.symbol(), "q");
+        assert_eq!(quit_key.fg, crate::theme::COUNT);
+        let quit_description = &terminal.backend().buffer()[(10, 21)];
+        assert_eq!(quit_description.fg, crate::theme::SUBTEXT1);
     }
 }

@@ -180,6 +180,16 @@ impl App {
         self.status_kind
     }
 
+    fn set_success_status(&mut self, message: impl Into<String>) {
+        self.status_message = Some(message.into());
+        self.status_kind = Some(StatusKind::Success);
+    }
+
+    fn set_error_status(&mut self, message: impl Into<String>) {
+        self.status_message = Some(message.into());
+        self.status_kind = Some(StatusKind::Error);
+    }
+
     pub fn should_quit(&self) -> bool {
         self.should_quit
     }
@@ -375,8 +385,7 @@ impl App {
             Action::MessagesPeeked(messages) => {
                 self.messages = messages.into();
                 clamp_in(&mut self.messages_table, self.messages.len());
-                self.status_message = Some(format!("peeked {} messages", self.messages.len()));
-                self.status_kind = Some(StatusKind::Success);
+                self.set_success_status(format!("peeked {} messages", self.messages.len()));
                 self.view = View::Peek;
             }
             Action::Delivery(message) => {
@@ -390,13 +399,11 @@ impl App {
                 self.connection = ConnectionStatus::Disconnected(reason);
             }
             Action::Success(message) => {
-                self.status_message = Some(message);
-                self.status_kind = Some(StatusKind::Success);
+                self.set_success_status(message);
                 self.request_refresh();
             }
             Action::Error(message) => {
-                self.status_message = Some(message);
-                self.status_kind = Some(StatusKind::Error);
+                self.set_error_status(message);
             }
         }
     }
@@ -608,7 +615,7 @@ impl App {
         self.tail_paused = false;
         self.clear_messages();
         self.view = View::Tail;
-        self.status_message = Some(format!("tailing queue \"{queue}\""));
+        self.set_success_status(format!("tailing queue \"{queue}\""));
 
         let action_tx = self.action_tx.clone();
         tokio::spawn(async move {
@@ -874,7 +881,7 @@ impl App {
             (form.value(0).trim().to_string(), parse_bool(form.value(1)))
         };
         if name.is_empty() {
-            self.status_message = Some("queue name is required".into());
+            self.set_error_status("queue name is required");
             return None;
         }
         Some(QueueSpec { name, durable })
@@ -890,11 +897,11 @@ impl App {
             )
         };
         if name.is_empty() {
-            self.status_message = Some("exchange name is required".into());
+            self.set_error_status("exchange name is required");
             return None;
         }
         if kind.is_empty() {
-            self.status_message = Some("exchange type is required".into());
+            self.set_error_status("exchange type is required");
             return None;
         }
         Some(ExchangeSpec {
@@ -914,7 +921,7 @@ impl App {
             )
         };
         if source.is_empty() || destination.is_empty() {
-            self.status_message = Some("source and destination are required".into());
+            self.set_error_status("source and destination are required");
             return None;
         }
         Some(BindingSpec {
@@ -950,7 +957,7 @@ impl App {
                     return;
                 };
                 if name.is_empty() {
-                    self.status_message = Some("the default exchange cannot be deleted".into());
+                    self.set_error_status("the default exchange cannot be deleted");
                     return;
                 }
                 Some(PendingAction::DeleteExchange(name))
@@ -975,7 +982,7 @@ impl App {
 
     fn peek_selected_queue(&mut self) {
         let Some(queue) = self.selected_queue_name() else {
-            self.status_message = Some("select a queue to peek messages".into());
+            self.set_error_status("select a queue to peek messages");
             return;
         };
         self.request_peek(queue, 10);
@@ -983,7 +990,7 @@ impl App {
 
     fn confirm_tail_selected(&mut self) {
         let Some(queue) = self.selected_queue_name() else {
-            self.status_message = Some("select a queue to tail messages".into());
+            self.set_error_status("select a queue to tail messages");
             return;
         };
         self.confirmation = Some(Confirmation::new(PendingAction::TailQueue(queue)));
@@ -1020,7 +1027,7 @@ impl App {
         let action = match self.confirmation.as_ref() {
             Some(confirmation) if confirmation.is_confirmed() => confirmation.action.clone(),
             Some(_) => {
-                self.status_message = Some("typed name does not match".into());
+                self.set_error_status("typed name does not match");
                 return;
             }
             None => return,
@@ -1379,18 +1386,22 @@ mod tests {
     }
 
     #[test]
-    fn error_action_sets_the_status_message() {
-        let mut app = test_app();
-        app.handle_action(Action::Error("boom".into()));
-        assert_eq!(app.status_message(), Some("boom"));
-    }
-
-    #[test]
     fn error_action_marks_status_kind_error() {
         let mut app = test_app();
         app.handle_action(Action::Error("boom".into()));
         assert_eq!(app.status_kind(), Some(StatusKind::Error));
         assert_eq!(app.status_message(), Some("boom"));
+    }
+
+    #[test]
+    fn success_status_replaces_previous_error_kind() {
+        let mut app = test_app();
+        app.set_error_status("boom");
+
+        app.set_success_status("tailing queue \"orders\"");
+
+        assert_eq!(app.status_kind(), Some(StatusKind::Success));
+        assert_eq!(app.status_message(), Some("tailing queue \"orders\""));
     }
 
     #[tokio::test]
@@ -1718,6 +1729,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.view(), View::NewQueue);
         assert_eq!(app.status_message(), Some("queue name is required"));
+        assert_eq!(app.status_kind(), Some(StatusKind::Error));
     }
 
     #[test]

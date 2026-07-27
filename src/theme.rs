@@ -280,6 +280,11 @@ mod tests {
             .collect();
         assert!(text.contains("connected"), "got: {text}");
         assert!(text.contains("4.0.5"), "got: {text}");
+        let connection = status_spans(&app)
+            .into_iter()
+            .find(|span| span.content.contains("connected"))
+            .expect("connected status span should exist");
+        assert_eq!(connection.style.fg, Some(OK));
     }
 
     #[test]
@@ -292,6 +297,12 @@ mod tests {
             .collect();
         assert!(text.contains("boom"), "got: {text}");
         assert!(text.contains('✗'), "got: {text}");
+        let error_badge = status_spans(&app)
+            .into_iter()
+            .find(|span| span.content.contains("error"))
+            .expect("error badge should exist");
+        assert_eq!(error_badge.style.bg, Some(ERROR));
+        assert_eq!(error_badge.style.fg, Some(CRUST));
     }
 
     #[test]

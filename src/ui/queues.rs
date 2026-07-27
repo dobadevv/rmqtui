@@ -140,4 +140,22 @@ mod tests {
         assert!(text.contains("running"), "missing state: {text}");
         assert!(text.contains('7'), "missing ready count: {text}");
     }
+
+    #[test]
+    fn selected_queue_uses_theme_highlight_colors() {
+        let mut app = app_with_one_queue();
+        let mut terminal =
+            Terminal::new(TestBackend::new(80, 10)).expect("test terminal should initialize");
+
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                draw(frame, &mut app, area);
+            })
+            .expect("ui test draw should succeed");
+
+        let selected_name = &terminal.backend().buffer()[(3, 2)];
+        assert_eq!(selected_name.fg, crate::theme::BRIGHT);
+        assert_eq!(selected_name.bg, crate::theme::SELECTION);
+    }
 }
