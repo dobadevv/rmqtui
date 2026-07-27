@@ -1,11 +1,12 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::app::{App, DetailTarget};
 use crate::rabbit::types::{Binding, Exchange, Queue};
+use crate::theme;
 
 /// Render the snapshotted row. The scroll offset is owned by `App`.
 pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
@@ -102,30 +103,49 @@ fn binding_lines(binding: &Binding) -> Vec<Line<'static>> {
 
 fn arguments_lines(arguments: &serde_json::Value) -> Vec<Line<'static>> {
     if is_empty_arguments(arguments) {
-        return vec![Line::from("  (none)")];
+        return vec![Line::from(Span::styled(
+            "  (none)",
+            Style::default().fg(theme::DIM),
+        ))];
     }
     match serde_json::to_string_pretty(arguments) {
         Ok(text) => text
             .lines()
-            .map(|line| Line::from(format!("  {line}")))
+            .map(|line| Line::from(theme::json_line_spans(&format!("  {line}"))))
             .collect(),
-        Err(_) => vec![Line::from("  (unrenderable)")],
+        Err(_) => vec![Line::from(Span::styled(
+            "  (unrenderable)",
+            Style::default().fg(theme::DIM),
+        ))],
     }
 }
 
 fn binding_summary_lines(bindings: &[&Binding]) -> Vec<Line<'static>> {
     if bindings.is_empty() {
-        return vec![Line::from("  (none)")];
+        return vec![Line::from(Span::styled(
+            "  (none)",
+            Style::default().fg(theme::DIM),
+        ))];
     }
     bindings
         .iter()
         .map(|binding| {
-            Line::from(format!(
-                "  {} -[{}]-> {}",
-                display_name(&binding.source),
-                routing_key(&binding.routing_key),
-                binding.destination,
-            ))
+            Line::from(vec![
+                Span::styled(
+                    format!("  {} ", display_name(&binding.source)),
+                    Style::default().fg(theme::TEXT),
+                ),
+                Span::styled("-[", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    routing_key(&binding.routing_key),
+                    Style::default().fg(theme::KEY),
+                ),
+                Span::styled("]→ ", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    binding.destination.clone(),
+                    Style::default().fg(theme::TEXT),
+                ),
+            ])
         })
         .collect()
 }
@@ -139,20 +159,14 @@ fn is_empty_arguments(arguments: &serde_json::Value) -> bool {
 }
 
 fn field(label: &str, value: impl Into<String>) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(
-            format!("{label}: "),
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
-        Span::raw(value.into()),
-    ])
+    theme::field_line(
+        label,
+        Span::styled(value.into(), Style::default().fg(theme::TEXT)),
+    )
 }
 
 fn section(title: &str) -> Line<'static> {
-    Line::from(Span::styled(
-        title.to_string(),
-        Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-    ))
+    theme::section_line(title)
 }
 
 /// The default exchange has an empty name; show it as "(default)".

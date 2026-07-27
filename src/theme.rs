@@ -1,5 +1,5 @@
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 
 use crate::app::{App, ConnectionStatus, StatusKind};
 use crate::views::View;
@@ -26,6 +26,7 @@ pub const BRIGHT: Color = Color::Rgb(245, 224, 220);
 pub const COUNT: Color = Color::Rgb(250, 179, 135);
 pub const MAROON: Color = Color::Rgb(235, 160, 172);
 pub const KEY: Color = Color::Rgb(249, 226, 175);
+pub const LABEL: Color = Color::Rgb(180, 190, 254);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CountKind {
@@ -77,6 +78,90 @@ pub fn durable_style(durable: bool) -> Style {
 /// Non-durable boolean flags (auto-delete, internal): yes→OK, no→DIM.
 pub fn flag_style(value: bool) -> Style {
     Style::default().fg(if value { OK } else { DIM })
+}
+
+/// `Label: value` line with a bold lavender label and caller-styled value.
+pub fn field_line(label: &str, value: Span<'static>) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            format!("{label}: "),
+            Style::default().fg(LABEL).add_modifier(Modifier::BOLD),
+        ),
+        value,
+    ])
+}
+
+/// Bold, underlined section header.
+pub fn section_line(title: &str) -> Line<'static> {
+    Line::from(Span::styled(
+        title.to_string(),
+        Style::default()
+            .fg(EXCHANGES)
+            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+    ))
+}
+
+/// Tokenize one pretty-printed JSON line: keys→INFO, string values→OK,
+/// structural punctuation→DIM, and scalars or whitespace→TEXT.
+pub fn json_line_spans(line: &str) -> Vec<Span<'static>> {
+    let bytes = line.as_bytes();
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        let character = bytes[index] as char;
+        if character == '"' {
+            let start = index;
+            index += 1;
+            while index < bytes.len() {
+                match bytes[index] {
+                    b'\\' => index += 2,
+                    b'"' => {
+                        index += 1;
+                        break;
+                    }
+                    _ => index += 1,
+                }
+            }
+            let end = index.min(line.len());
+            let mut next_non_whitespace = end;
+            while next_non_whitespace < bytes.len()
+                && (bytes[next_non_whitespace] as char).is_whitespace()
+            {
+                next_non_whitespace += 1;
+            }
+            let is_key = next_non_whitespace < bytes.len() && bytes[next_non_whitespace] == b':';
+            let color = if is_key { INFO } else { OK };
+            spans.push(Span::styled(
+                line[start..end].to_string(),
+                Style::default().fg(color),
+            ));
+        } else if matches!(character, '{' | '}' | '[' | ']' | ',' | ':') {
+            spans.push(Span::styled(
+                character.to_string(),
+                Style::default().fg(DIM),
+            ));
+            index += 1;
+        } else {
+            let start = index;
+            while index < bytes.len() {
+                let next_character = bytes[index] as char;
+                if next_character == '"'
+                    || matches!(next_character, '{' | '}' | '[' | ']' | ',' | ':')
+                {
+                    break;
+                }
+                index += 1;
+            }
+            spans.push(Span::styled(
+                line[start..index].to_string(),
+                Style::default().fg(TEXT),
+            ));
+        }
+    }
+    if spans.is_empty() {
+        spans.push(Span::raw(String::new()));
+    }
+    spans
 }
 
 /// Accent color for a view: browse views map to their entity color; every other
@@ -232,5 +317,37 @@ mod tests {
         assert_eq!(durable_style(false), Style::default().fg(MAROON));
         assert_eq!(flag_style(true), Style::default().fg(OK));
         assert_eq!(flag_style(false), Style::default().fg(DIM));
+    }
+
+    #[test]
+    fn json_line_spans_colors_key_and_string_value() {
+        let spans = json_line_spans("  \"x-dead-letter-exchange\": \"dlx\"");
+        let key = spans
+            .iter()
+            .find(|span| span.content.contains("x-dead-letter-exchange"))
+            .unwrap();
+        assert_eq!(key.style.fg, Some(INFO));
+        let value = spans
+            .iter()
+            .find(|span| span.content.contains("dlx"))
+            .unwrap();
+        assert_eq!(value.style.fg, Some(OK));
+    }
+
+    #[test]
+    fn json_line_spans_colors_number_as_text() {
+        let spans = json_line_spans("  \"x-message-ttl\": 60000");
+        let number = spans
+            .iter()
+            .find(|span| span.content.contains("60000"))
+            .unwrap();
+        assert_eq!(number.style.fg, Some(TEXT));
+    }
+
+    #[test]
+    fn field_line_labels_bold_lavender() {
+        let line = field_line("Name", Span::raw("orders"));
+        assert_eq!(line.spans[0].style.fg, Some(LABEL));
+        assert!(line.spans[0].style.add_modifier.contains(Modifier::BOLD));
     }
 }
