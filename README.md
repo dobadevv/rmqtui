@@ -4,6 +4,20 @@
 bindings; inspect details; create, bind, purge, and delete AMQP entities; publish
 messages; peek messages without consuming; and tail a queue in real time.
 
+## Preview
+
+Browse queues with live depth and state:
+
+![Queue browser](assets/list_queues.png)
+
+Inspect an entity's details, arguments, and bindings:
+
+![Queue detail](assets/detail_queue.png)
+
+Browse exchanges by type and durability:
+
+![Exchange browser](assets/list_exchanges.png)
+
 ## Install
 
 Pick whichever fits you. All three give you the same `rmqtui` binary.
